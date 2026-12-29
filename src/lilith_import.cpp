@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "lilith_import.hpp"
+#include "lilith_compat_ini.hpp"
 #include "lilith_json.hpp"
 
 #include <algorithm>
@@ -268,6 +269,166 @@ void ApplyKeyValue(
         set_tri(cfg.compat_ds_triggers);
     } else if (k == "ds_touchpad" || k == "dstouchpad" || k == "bwcompat_ds_touchpad" || k == "compat_ds_touchpad") {
         set_tri(cfg.compat_ds_touchpad);
+    } else if (k == "console" || k == "console_profile" || k == "bwcompat_console" || k == "compat_console") {
+        if (vl == "series-s" || vl == "series s" || vl == "seriess" || vl == "s") set_str(cfg.compat_console, "series-s");
+        else if (vl == "series-x" || vl == "series x" || vl == "seriesx" || vl == "x") set_str(cfg.compat_console, "series-x");
+    } else if (k == "allow_tearing" || k == "tearing" || k == "bwcompat_no_tearing" || k == "compat_allow_tearing") {
+        set_tri(cfg.compat_allow_tearing);
+    } else if (k == "hdr_black_level" || k == "hdrblacklevel" || k == "black_level" || k == "compat_hdr_black_level") {
+        set_int(cfg.compat_hdr_black_level, -1, 100);
+    } else if (k == "hdr_brightness" || k == "hdrbrightness" || k == "compat_hdr_brightness") {
+        set_int(cfg.compat_hdr_brightness, -1, 100);
+    } else if (k == "gamma" || k == "compat_gamma") {
+        set_int(cfg.compat_gamma, -1, 30);
+    } else if (k == "smooth_frame_pacing" || k == "frame_pacing" || k == "bwcompat_smooth_frame_pacing" || k == "compat_smooth_frame_pacing") {
+        set_tri(cfg.compat_smooth_frame_pacing);
+    } else if (k == "perf_alerts" || k == "perfalerts" || k == "compat_perf_alerts") {
+        if (vl == "always" || vl == "on" || vl == "1") set_str(cfg.compat_perf_alerts, "always");
+        else if (vl == "off" || vl == "0") set_str(cfg.compat_perf_alerts, "off");
+        else if (vl == "auto") set_str(cfg.compat_perf_alerts, "auto");
+    } else if (k == "panel_scale" || k == "overlay_scale" || k == "bwcompat_panel_scale" || k == "compat_panel_scale") {
+        set_str(cfg.compat_panel_scale, vl);
+    } else if (k == "panel_opacity" || k == "overlay_opacity" || k == "bwcompat_panel_opacity" || k == "compat_panel_opacity") {
+        set_str(cfg.compat_panel_opacity, vl);
+    } else if (k == "panel_corner" || k == "overlay_corner" || k == "overlay_position" || k == "bwcompat_panel_corner" || k == "compat_panel_corner") {
+        set_str(cfg.compat_panel_corner, vl);
+    } else if (k == "overlay_theme" || k == "theme" || k == "menu_theme" || k == "bwcompat_overlay_theme" || k == "compat_overlay_theme") {
+        if (vl == "blackwall" || vl == "ember" || vl == "obsidian" || vl == "paper" ||
+            vl == "zinc" || vl == "chalk" || vl == "ink" || vl == "dusk") {
+            set_str(cfg.compat_overlay_theme, vl == "dusk" ? "sunset" : vl);
+        }
+    } else if (k == "hide_pipeline_banner" || k == "bwcompat_hide_pipeline_banner" || k == "compat_hide_pipeline_banner") {
+        set_bool(cfg.compat_hide_pipeline_banner);
+    } else if (k == "perf_overlay" || k == "show_fps" || k == "bwcompat_perf_overlay" || k == "compat_perf_overlay") {
+        set_bool(cfg.compat_perf_overlay);
+    } else if (k == "game_language" || k == "bwcompat_game_language" || k == "compat_game_language") {
+        set_str(cfg.compat_game_language, v);
+    } else if (k == "dlss_preset" || k == "bwcompat_dlss_preset" || k == "compat_dlss_preset") {
+        set_str(cfg.compat_dlss_preset, vl);
+    } else if (k == "rr_preset" || k == "bwcompat_dlss_rr_preset" || k == "compat_rr_preset") {
+        set_str(cfg.compat_rr_preset, vl);
+    } else if (k == "rr_mode" || k == "rr_scale" || k == "bwcompat_dlss_rr_scale" || k == "compat_rr_mode") {
+        set_str(cfg.compat_rr_mode, vl);
+    } else if (k == "dlss_int8" || k == "bwcompat_dlss_int8" || k == "compat_dlss_int8") {
+        set_str(cfg.compat_dlss_int8, vl);
+    } else if (k == "dlss_int8_fg_engine" || k == "bwcompat_dlss_int8_fg_engine" || k == "compat_dlss_int8_fg_engine") {
+        if (vl == "dlss" || vl == "xess") set_str(cfg.compat_dlss_int8_fg_engine, vl);
+    } else if (k == "frame_warp" || k == "framewarp" || k == "compat_frame_warp") {
+        set_bool(cfg.compat_frame_warp);
+    } else if (k == "frame_warp_reach" || k == "bwcompat_frame_warp_max_deg" || k == "compat_frame_warp_reach") {
+        set_str(cfg.compat_frame_warp_reach, v);
+    } else if (k == "neural_rendering" || k == "bwcompat_neural_rendering" || k == "compat_neural_rendering") {
+        if (vl == "force on" || vl == "force_on" || vl == "2") set_str(cfg.compat_neural_rendering, "force on");
+        else if (vl == "on" || vl == "1" || vl == "true") set_str(cfg.compat_neural_rendering, "on");
+        else if (vl == "off" || vl == "0" || vl == "false") set_str(cfg.compat_neural_rendering, "off");
+    } else if (k == "nr_scale" || k == "compat_nr_scale") {
+        set_str(cfg.compat_nr_scale, v);
+    } else if (k == "nr_intensity" || k == "compat_nr_intensity") {
+        set_str(cfg.compat_nr_intensity, v);
+    } else if (k == "nr_structure" || k == "compat_nr_structure") {
+        set_str(cfg.compat_nr_structure, v);
+    } else if (k == "nr_tone" || k == "compat_nr_tone") {
+        set_str(cfg.compat_nr_tone, v);
+    } else if (k == "nr_skin" || k == "compat_nr_skin") {
+        set_str(cfg.compat_nr_skin, vl);
+    } else if (k == "exposure" || k == "compat_exposure") {
+        set_str(cfg.compat_exposure, v);
+    } else if (k == "aim_vignette" || k == "compat_aim_vignette") {
+        set_tri(cfg.compat_aim_vignette);
+    } else if (k == "dark_edges" || k == "compat_dark_edges") {
+        set_tri(cfg.compat_dark_edges);
+    } else if (k == "weather_fix" || k == "bwcompat_weather_fix" || k == "compat_weather_fix") {
+        set_tri(cfg.compat_weather_fix);
+    } else if (k == "shadow_fix" || k == "compat_shadow_fix") {
+        set_bool(cfg.compat_shadow_fix);
+    } else if (k == "amd_foliage_fix" || k == "compat_amd_foliage_fix") {
+        set_bool(cfg.compat_amd_foliage_fix);
+    } else if (k == "steady_light" || k == "compat_steady_light") {
+        set_bool(cfg.compat_steady_light);
+    } else if (k == "first_person_fov" || k == "fp_fov" || k == "compat_first_person_fov") {
+        set_int(cfg.compat_first_person_fov, 0, 120);
+    } else if (k == "scaling_mode" || k == "compat_scaling_mode") {
+        set_str(cfg.compat_scaling_mode, vl);
+    } else if (k == "taa" || k == "compat_taa") {
+        set_str(cfg.compat_taa, vl);
+    } else if (k == "allow_taa_off" || k == "bwcompat_allow_taa_off" || k == "compat_allow_taa_off") {
+        set_tri(cfg.compat_allow_taa_off);
+    } else if (k == "motion_blur" || k == "compat_motion_blur") {
+        set_tri(cfg.compat_motion_blur);
+    } else if (k == "motion_blur_limit" || k == "compat_motion_blur_limit") {
+        set_str(cfg.compat_motion_blur_limit, v);
+    } else if (k == "motion_blur_scale" || k == "compat_motion_blur_scale") {
+        set_str(cfg.compat_motion_blur_scale, v);
+    } else if (k == "sync_interval" || k == "compat_sync_interval") {
+        set_int(cfg.compat_sync_interval, 0, 4);
+    } else if (k == "tree_tessellation" || k == "bwcompat_tree_tessellation_allow" || k == "compat_tree_tessellation") {
+        set_tri(cfg.compat_tree_tessellation);
+    } else if (k == "lazy_pipelines" || k == "bwcompat_lazy_pipelines" || k == "compat_lazy_pipelines") {
+        set_tri(cfg.compat_lazy_pipelines);
+    } else if (k == "prepare_mode" || k == "compat_prepare_mode") {
+        if (vl == "full" || vl == "balanced" || vl == "fast") set_str(cfg.compat_prepare_mode, vl);
+    } else if (k == "dred" || k == "bwcompat_d3d12_dred" || k == "compat_dred") {
+        if (vl == "hw" || vl == "hardware") set_str(cfg.compat_dred, "hw");
+        else if (vl == "1" || vl == "on" || vl == "true" || vl == "standard") set_str(cfg.compat_dred, "1");
+        else if (vl == "off" || vl == "0" || vl == "false") set_str(cfg.compat_dred, "off");
+    } else if (k == "mip_bias" || k == "bwcompat_mip_bias" || k == "compat_mip_bias") {
+        set_str(cfg.compat_mip_bias, v);
+    } else if (k == "no_mods" || k == "bwcompat_no_mods" || k == "compat_no_mods") {
+        set_bool(cfg.compat_no_mods);
+    } else if (k == "stream_budget_mb" || k == "compat_stream_budget_mb") {
+        set_int(cfg.compat_stream_budget_mb, 0, 65536);
+    } else if (k == "card_budget_mb" || k == "compat_card_budget_mb") {
+        set_int(cfg.compat_card_budget_mb, 0, 65536);
+    } else if (k == "kept_mips_mb" || k == "bwcompat_kept_mips_mb" || k == "compat_kept_mips_mb") {
+        set_int(cfg.compat_kept_mips_mb, 0, 16384);
+    } else if (k == "dstorage_cache_gb" || k == "bwcompat_dstorage_cache_gb" || k == "compat_dstorage_cache_gb") {
+        set_int(cfg.compat_dstorage_cache_gb, 0, 200);
+    } else if (k == "audio_buffer_ms" || k == "bwcompat_audio_buffer_ms" || k == "compat_audio_buffer_ms") {
+        set_int(cfg.compat_audio_buffer_ms, 0, 200);
+    } else if (k == "audio_mmcss" || k == "bwcompat_audio_mmcss" || k == "compat_audio_mmcss") {
+        set_tri(cfg.compat_audio_mmcss);
+    } else if (k == "mnk" || k == "bwcompat_mnk" || k == "compat_mnk") {
+        set_tri(cfg.compat_mnk);
+    } else if (k == "ds_trigger_strength" || k == "bwcompat_ds_trigger_strength" || k == "compat_ds_trigger_strength") {
+        set_str(cfg.compat_ds_trigger_strength, vl);
+    } else if (k == "ds_trigger_rumble" || k == "bwcompat_ds_trigger_rumble" || k == "compat_ds_trigger_rumble") {
+        set_tri(cfg.compat_ds_trigger_rumble);
+    } else if (k == "ds_sdl" || k == "bwcompat_ds_sdl" || k == "compat_ds_sdl") {
+        set_tri(cfg.compat_ds_sdl);
+    } else if (k == "ds_speaker" || k == "bwcompat_ds_speaker" || k == "compat_ds_speaker") {
+        set_str(cfg.compat_ds_speaker, vl);
+    } else if (k == "ds_bt_speaker" || k == "bwcompat_ds_bt_speaker" || k == "compat_ds_bt_speaker") {
+        set_tri(cfg.compat_ds_bt_speaker);
+    } else if (k == "ds_police_radio" || k == "bwcompat_ds_police_radio" || k == "compat_ds_police_radio") {
+        set_tri(cfg.compat_ds_police_radio);
+    } else if (k == "ds_speaker_gain_db" || k == "bwcompat_ds_speaker_gain_db" || k == "compat_ds_speaker_gain_db") {
+        set_int(cfg.compat_ds_speaker_gain_db, -12, 12);
+    } else if (k == "ds_lightbar" || k == "bwcompat_ds_lightbar" || k == "compat_ds_lightbar") {
+        set_str(cfg.compat_ds_lightbar, vl);
+    } else if (k == "ds_ps5_feel" || k == "compat_ds_ps5_feel") {
+        set_tri(cfg.compat_ds_ps5_feel);
+    } else if (k == "xbox_led" || k == "bwcompat_xbox_led" || k == "compat_xbox_led") {
+        set_str(cfg.compat_xbox_led, vl);
+    } else if (k == "achievements" || k == "bwcompat_achievements" || k == "compat_achievements") {
+        set_tri(cfg.compat_achievements);
+    } else if (k == "achievement_toasts" || k == "bwcompat_achievement_toasts" || k == "compat_achievement_toasts") {
+        set_tri(cfg.compat_achievement_toasts);
+    } else if (k == "fsr_path" || k == "bwcompat_fsr_path" || k == "compat_fsr_path") {
+        if (std::filesystem::path(v).is_absolute()) set_str(cfg.compat_fsr_path, v);
+    } else if (k == "xess_path" || k == "bwcompat_xess_path" || k == "compat_xess_path") {
+        if (std::filesystem::path(v).is_absolute()) set_str(cfg.compat_xess_path, v);
+    } else if (k == "dlss_path" || k == "bwcompat_dlss_path" || k == "compat_dlss_path") {
+        if (std::filesystem::path(v).is_absolute()) set_str(cfg.compat_dlss_path, v);
+    } else if (k == "mfg_unlocker" || k == "bwcompat_mfg_unlocker" || k == "compat_mfg_unlocker") {
+        if (std::filesystem::path(v).is_absolute()) set_str(cfg.compat_mfg_unlocker, v);
+    } else if (k == "shader_replace" || k == "bwcompat_shader_replace" || k == "compat_shader_replace") {
+        if (std::filesystem::path(v).is_absolute()) set_str(cfg.compat_shader_replace, v);
+    } else if (k == "ui_scale" || k == "compat_ui_scale") {
+        set_str(cfg.compat_ui_scale, vl);
+    } else if (k == "auto_minimize" || k == "compat_auto_minimize") {
+        set_bool(cfg.compat_auto_minimize);
+    } else if (k == "remember_window" || k == "compat_remember_window") {
+        set_bool(cfg.compat_remember_window);
     }
 }
 
@@ -301,7 +462,10 @@ void ParseJsonObject(const json::Value& obj, LauncherConfig& cfg, int& count, in
         const std::string nk = NormalizeKey(kv.first);
         if (kv.second.IsObject()) {
             if (nk == "paths" || nk == "options" || nk == "settings" || nk == "launch" ||
-                nk == "env" || nk == "environment" || nk == "graphics" || nk == "display") {
+                nk == "env" || nk == "environment" || nk == "graphics" || nk == "display" ||
+                nk == "video" || nk == "rendering" || nk == "overlay" || nk == "ui" ||
+                nk == "audio" || nk == "input" || nk == "controls" || nk == "controller" ||
+                nk == "advanced" || nk == "compat" || nk == "compatibility" || nk == "launcher") {
                 ParseJsonObject(kv.second, cfg, count, depth + 1);
             }
         } else if (kv.second.IsArray() && nk == "profiles") {
@@ -419,32 +583,63 @@ ImportSummary ImportFromLauncherDirectory(
                     name_low == "streamline" || name_low == "target" || name_low == "node_modules") {
                     continue;
                 }
-                if (name_low == "data") {
+                if (name_low == "data" || name_low == "saves" || name_low == "save" ||
+                    name_low == "savegames" || name_low == "userdata" || name_low == "xgs") {
                     CopySafeDataTree(ep, compat_data_dst, sum.files_copied, sum.files_skipped);
                 } else if (IsHexTitleDir(name_low)) {
                     CopySafeDataTree(ep, compat_data_dst / ep.filename(), sum.files_copied, sum.files_skipped);
                 }
                 self(ep, self, depth + 1);
             } else if (entry.is_regular_file(dec)) {
-                if (name_low == "settings.ini" || name_low == "menu_style.ini") {
+                const std::string ext_low = ToLower(ep.extension().string());
+                if (name_low == "bindings.ini") {
+                    std::filesystem::create_directories(compat_data_dst, dec);
+                    const auto dst_b = compat_data_dst / "bindings.ini";
+                    if (!std::filesystem::exists(dst_b, dec)) {
+                        std::filesystem::copy_file(ep, dst_b, std::filesystem::copy_options::skip_existing, dec);
+                        if (!dec) {
+                            ++sum.files_copied;
+                            sum.sources_read.push_back(ep.string());
+                        }
+                    }
+                } else if (name_low == "settings.ini" || name_low == "menu_style.ini" || name_low == "overlay.ini") {
                     std::string text;
                     if (ReadTextBounded(ep, text)) {
                         ParseIniContent(text, working, sum.settings_imported);
                         sum.sources_read.push_back(ep.string());
                     }
-                } else if (ep.extension() == ".json" &&
+                } else if (ext_low == ".sav") {
+                    std::filesystem::create_directories(compat_data_dst, dec);
+                    const auto dst_s = compat_data_dst / ep.filename();
+                    if (!std::filesystem::exists(dst_s, dec)) {
+                        std::filesystem::copy_file(ep, dst_s, std::filesystem::copy_options::skip_existing, dec);
+                        if (!dec) ++sum.files_copied;
+                        else ++sum.files_skipped;
+                    } else {
+                        ++sum.files_skipped;
+                    }
+                } else if (ext_low == ".json" &&
                            (name_low == "config.json" || name_low == "settings.json" ||
                             name_low == "launcher.json" || name_low == "profile.json" ||
+                            name_low == "state.json" || name_low == "preferences.json" ||
                             name_low == "lilith_config.json" ||
-                            ToLower(dir.filename().string()) == "profiles")) {
+                            ToLower(dir.filename().string()) == "profiles" ||
+                            ToLower(dir.filename().string()) == "compat-profiles")) {
                     std::string text;
                     if (ReadTextBounded(ep, text)) {
                         json::Value val;
                         std::string perr;
                         if (json::Parse(text, val, perr) && val.IsObject()) {
-                            ParseJsonObject(val, working, sum.settings_imported);
+                            LauncherConfig prof_cfg = working;
+                            int prof_set = 0;
+                            ParseJsonObject(val, prof_cfg, prof_set);
+                            sum.settings_imported += prof_set;
+                            working = prof_cfg;
                             sum.sources_read.push_back(ep.string());
-                            if (ToLower(dir.filename().string()) == "profiles") {
+                            const std::string pdir_low = ToLower(dir.filename().string());
+                            if (pdir_low == "profiles" || pdir_low == "compat-profiles") {
+                                std::string perr_s;
+                                SaveNamedProfile(target_data_root, ep.stem().string(), prof_cfg, perr_s);
                                 SaveImportedProfileSnapshot(
                                     target_data_root, ep.stem().string(), text, sum.profiles_imported);
                             }
@@ -456,6 +651,11 @@ ImportSummary ImportFromLauncherDirectory(
                                     if (const json::Value* nv = pval.Find("name"); nv != nullptr && nv->IsString()) {
                                         pname = nv->string_val;
                                     }
+                                    LauncherConfig item_cfg = working;
+                                    int item_set = 0;
+                                    ParseJsonObject(pval, item_cfg, item_set);
+                                    std::string perr_s;
+                                    SaveNamedProfile(target_data_root, pname, item_cfg, perr_s);
                                     SaveImportedProfileSnapshot(
                                         target_data_root, pname, json::Serialize(pval, 2), sum.profiles_imported);
                                 }

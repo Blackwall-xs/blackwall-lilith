@@ -44,17 +44,17 @@ constexpr int kDefaultBaseHeight = 720;
 constexpr int kMinBaseWidth = 960;
 constexpr int kMinBaseHeight = 620;
 
-// Blackwall Obsidian & Crimson glass palette.
+// Blackwall Obsidian & Crimson glass palette (high contrast on dark glass).
 constexpr std::uint32_t kColBg = 0x060608FFU;
-constexpr std::uint32_t kColSurfaceGlass = 0x101015FFU;
-constexpr std::uint32_t kColTrack = 0x0C0C10FFU;
-constexpr std::uint32_t kColRowHover = 0x1C1C23FFU;
-constexpr std::uint32_t kColInputBg = 0x16161DFFU;
-constexpr std::uint32_t kColBorderSoft = 0x262630FFU;
-constexpr std::uint32_t kColWhite = 0xF2F2F7FFU;
+constexpr std::uint32_t kColSurfaceGlass = 0x13131BFFU;
+constexpr std::uint32_t kColTrack = 0x0E0E14FFU;
+constexpr std::uint32_t kColRowHover = 0x20202AFFU;
+constexpr std::uint32_t kColInputBg = 0x1B1B25FFU;
+constexpr std::uint32_t kColBorderSoft = 0x363646FFU;
+constexpr std::uint32_t kColWhite = 0xF8F8FCFFU;
 constexpr std::uint32_t kColInkDark = 0x0A0A0DFFU;
-constexpr std::uint32_t kColTextMuted = 0x90909BFFU;
-constexpr std::uint32_t kColTextSub = 0xC6C6D0FFU;
+constexpr std::uint32_t kColTextMuted = 0xB8B8C6FFU;
+constexpr std::uint32_t kColTextSub = 0xE0E0EAFFU;
 constexpr std::uint32_t kColCrimson = 0xE50914FFU;
 constexpr std::uint32_t kColCrimsonHot = 0xFF2430FFU;
 constexpr std::uint32_t kColCrimsonDeep = 0x5E0B13FFU;
@@ -1183,6 +1183,8 @@ int main(int argc, char** argv) {
     char new_profile_name[64] = {};
     std::string pending_restore_backup_id;
     std::string pending_delete_mod_name;
+    std::string pending_delete_save_name;
+    std::string pending_delete_backup_id;
     std::mutex update_mutex;
     bool update_checking = false;
     bool update_done = false;
@@ -1825,6 +1827,9 @@ int main(int argc, char** argv) {
             ImGui_ImplSDL3_ProcessEvent(&event);
             if (event.type == SDL_EVENT_QUIT) {
                 running = false;
+            } else if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE &&
+                       show_engine_picker && !show_setup_screen && cfg.setup_complete) {
+                show_engine_picker = false;
             } else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
                        event.window.windowID == SDL_GetWindowID(window)) {
                 if (!child_runner.IsRunning()) {
@@ -1890,11 +1895,15 @@ int main(int argc, char** argv) {
                         sync_editors_from_cfg();
                         import_status_text = res.message;
                         import_status_col = kColOk;
+                        saves_status_text = res.message;
+                        saves_status_col = kColOk;
                         log_buffer.Push(lilith::LogSignal::kPass, "import", res.message);
                         show_toast(res.message, kColOk);
                     } else {
                         import_status_text = res.error;
                         import_status_col = kColFail;
+                        saves_status_text = res.error;
+                        saves_status_col = kColFail;
                         log_buffer.Push(lilith::LogSignal::kWarn, "import", res.error);
                         show_toast("Import found no profiles", kColWarn);
                     }
@@ -2315,18 +2324,18 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Right-side active engine quick pill tucked cleanly left of window buttons.
-        const char* eng_pill_txt = is_compat ? Tr("Compatibility") : Tr("Core Engine");
-        const float ep_w = 192.0f * s;
+        // Right-side Engine pill button tucked cleanly left of window buttons (no status dot).
+        const char* eng_pill_txt = Tr("Engine");
+        ImGui::PushFont(fonts.body);
+        const float ep_w = (std::max)(118.0f * s, ImGui::CalcTextSize(eng_pill_txt).x + 40.0f * s);
+        ImGui::PopFont();
         const float ep_h = 42.0f * s;
         const ImVec2 ep0(wb_x0 - 16.0f * s - ep_w, w0.y + 17.0f * s);
         if (show_chrome) {
             ImGui::SetCursorScreenPos(ep0);
             if (DrawGhostPillButton("top_eng", eng_pill_txt, ImVec2(ep_w, ep_h), false, s, fonts.body)) {
-                active_tab = TopTab::kEngines;
+                show_engine_picker = true;
             }
-            bg->AddCircleFilled(ImVec2(ep0.x + 16.0f * s, ep0.y + ep_h * 0.5f), 4.0f * s,
-                                Col(is_compat ? kColCrimsonHot : kColOk));
         }
 
         // Refresh native frameless drag/resize hit-test rectangles.
@@ -2504,9 +2513,19 @@ int main(int argc, char** argv) {
             ImGui::PopStyleVar();
             ImGui::PopStyleColor();
         } else if (show_engine_picker) {
+            // Dim backdrop scrim behind the picker so the heading and cards stay crisp over the iceberg.
+            bg->AddRectFilled(ImVec2(w0.x, body_y), w1, Col(0x06060AFFU, 0.58f));
+
+            if (!show_setup_screen && cfg.setup_complete) {
+                ImGui::SetCursorScreenPos(ImVec2(w0.x + edge_x, body_y + 14.0f * s));
+                if (DrawGhostPillButton("pick_back", Tr("Back"), ImVec2(104.0f * s, 36.0f * s), false, s, fonts.small)) {
+                    show_engine_picker = false;
+                }
+            }
+
             const float pw = (std::min)(W - 96.0f * s, 1120.0f * s);
             const float px = w0.x + (W - pw) * 0.5f;
-            const float heading_y = body_y + (std::max)(8.0f * s, (body_h - 540.0f * s) * 0.30f);
+            const float heading_y = body_y + 22.0f * s;
 
             ImGui::PushFont(fonts.page);
             const char* heading = Tr("Choose Your Engine");
@@ -2515,24 +2534,29 @@ int main(int argc, char** argv) {
             ImGui::PopFont();
 
             ImGui::PushFont(fonts.body);
-            const char* sub = Tr("Select which Blackwall engine Lilith should open. You can switch anytime from the Engines tab.");
+            const char* sub = Tr("Select which Blackwall engine Lilith should open. You can switch anytime from the Engine button.");
             const ImVec2 ssz = ImGui::CalcTextSize(sub);
-            bg->AddText(ImVec2(w0.x + (W - ssz.x) * 0.5f, heading_y + hsz.y + 12.0f * s), Col(kColTextSub), sub);
+            bg->AddText(ImVec2(w0.x + (W - ssz.x) * 0.5f, heading_y + hsz.y + 10.0f * s), Col(kColTextSub), sub);
             ImGui::PopFont();
 
             const float gap = 28.0f * s;
             const float card_w = (pw - gap) * 0.5f;
-            const float cards_y = heading_y + hsz.y + 12.0f * s + ssz.y + 38.0f * s;
-            const float footer_h = 52.0f * s;
-            const float card_h = std::clamp(w1.y - bottom_bar_h - cards_y - footer_h, 320.0f * s, 420.0f * s);
+            const float footer_h = 56.0f * s;
+            const float cards_y = (std::max)(heading_y + hsz.y + ssz.y + 44.0f * s,
+                                             body_y + (body_h - 420.0f * s) * 0.56f);
+            const float card_h = std::clamp(w1.y - bottom_bar_h - cards_y - footer_h, 300.0f * s, 400.0f * s);
             const float pad = 28.0f * s;
             int pick_choice = -1;
 
             auto picker_card = [&](int idx, const char* id, const char* title, const char* tag,
                                    const char* desc, const char* exe_name) {
-                const bool active = (cfg.engine == (idx == 1 ? "compatibility" : "blackwall"));
-                const bool installed = !DiscoverSiblingRunner(argc > 0 ? argv[0] : nullptr,
-                                                              idx == 1 ? "compatibility" : "blackwall").empty();
+                const char* eng_id = (idx == 1 ? "compatibility" : "blackwall");
+                const bool active = (cfg.engine == eng_id);
+                std::error_code iec;
+                const bool sib_ok = !DiscoverSiblingRunner(argc > 0 ? argv[0] : nullptr, eng_id).empty();
+                const bool cfg_ok = active && !cfg.runner_path.empty() &&
+                                    std::filesystem::exists(cfg.runner_path, iec) && !iec;
+                const bool installed = sib_ok || cfg_ok;
                 const ImVec2 p0(px + (card_w + gap) * static_cast<float>(idx), cards_y);
                 const ImVec2 p1(p0.x + card_w, p0.y + card_h);
                 const float cr = 22.0f * s;
@@ -2589,7 +2613,7 @@ int main(int argc, char** argv) {
                         Tr("Original C++20 title runner with D3D12 and Vulkan backends, doctor diagnostics, and pipeline warm-up."),
                         "blackwall.exe");
             picker_card(1, "pick_1", "Blackwall Compatibility", Tr("SECOND ENGINE"),
-                        Tr("Windows D3D12 compatibility runtime with Translated and Native paths, F1 overlay, and isolated shader cache."),
+                        Tr("Windows D3D12 compatibility runtime with Translated and Native paths, F10/F9 overlay, and isolated shader cache."),
                         "bwcompat.exe");
 
             ImGui::PushFont(fonts.small);
@@ -2813,7 +2837,7 @@ int main(int argc, char** argv) {
             const ImVec2 p0(w0.x + px, py);
             const ImVec2 p1(p0.x + pw, p0.y + ph);
 
-            bg->AddRectFilled(p0, p1, Col(0x0A0A0FFFU, 0.86f));
+            bg->AddRectFilled(p0, p1, Col(0x09090EFFU, 0.90f));
             bg->AddLine(p0, ImVec2(p1.x, p0.y), Col(kColWhite, 0.09f), 1.0f);
 
             const float pad_x = 40.0f * s;
@@ -2862,13 +2886,18 @@ int main(int argc, char** argv) {
                 }
                 ImGui::PopFont();
 
-                // Right-side Changed filter pill + search bar + interactive profile dropdown.
+                // Right-side Import button + Changed filter pill + search bar + interactive profile dropdown.
                 const int changed_n_hdr = lilith::CountNonDefaultCompatSettings(cfg);
                 char chg_pill_lbl[48];
                 std::snprintf(chg_pill_lbl, sizeof(chg_pill_lbl), "%s (%d)", Tr("Changed"), changed_n_hdr);
-                const float prof_w = 152.0f * s;
-                const float srch_w = 228.0f * s;
-                const float chg_w = 128.0f * s;
+                const float prof_w = 148.0f * s;
+                const float srch_w = 212.0f * s;
+                const float chg_w = 126.0f * s;
+                const float imp_w = 146.0f * s;
+                ImGui::SetCursorScreenPos(ImVec2(bar_start_x + cw - prof_w - srch_w - chg_w - imp_w - 30.0f * s, bar_start_y));
+                if (DrawGhostPillButton("set_imp_btn", Tr("Import..."), ImVec2(imp_w, 34.0f * s), false, s, fonts.small)) {
+                    SDL_ShowOpenFolderDialog(OnFolderDialogResult, &import_dialog, window, nullptr, false);
+                }
                 ImGui::SetCursorScreenPos(ImVec2(bar_start_x + cw - prof_w - srch_w - chg_w - 20.0f * s, bar_start_y));
                 if (DrawGhostPillButton("chg_only_btn", chg_pill_lbl, ImVec2(chg_w, 34.0f * s), changed_only, s, fonts.small)) {
                     changed_only = !changed_only;
@@ -3435,7 +3464,7 @@ int main(int argc, char** argv) {
                         begin_row("Engines", is_compat ? "Active: Blackwall Compatibility" : "Active: Blackwall Core", 170.0f * s, 40.0f * s, cx, cy, ny);
                         ImGui::SetCursorPos(ImVec2(cx, cy));
                         if (DrawGhostPillButton("s_eng_jump", Tr("Switch Engine"), ImVec2(170.0f * s, 40.0f * s), false, s, fonts.small)) {
-                            active_tab = TopTab::kEngines;
+                            show_engine_picker = true;
                         }
                         ImGui::SetCursorPos(ImVec2(0.0f, ny));
                         DrawHairlineDivider(row_w, s);
@@ -4091,17 +4120,60 @@ int main(int argc, char** argv) {
                     ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("No save files found in this profile folder yet."));
                     ImGui::PopFont();
                 } else {
-                    ImGui::PushFont(fonts.mono);
                     for (const auto& it : items) {
+                        ImGui::PushID(it.name.c_str());
                         ImGui::SetCursorPosX(16.0f * s);
+                        ImGui::PushFont(fonts.mono);
                         ImGui::TextColored(Rgba(it.is_dir ? kColInfo : kColWhite), "%s %s",
                                            it.is_dir ? "[DIR]" : "[FILE]", it.name.c_str());
+                        ImGui::PopFont();
                         if (!it.is_dir) {
-                            ImGui::SameLine(sv_lw - 110.0f * s);
+                            ImGui::SameLine(sv_lw - 202.0f * s);
+                            ImGui::PushFont(fonts.small);
                             ImGui::TextColored(Rgba(kColTextMuted), "%s", FormatBytesShort(it.bytes).c_str());
+                            ImGui::PopFont();
                         }
+                        ImGui::SameLine(sv_lw - 104.0f * s);
+                        if (ImGui::SmallButton(Tr("Delete"))) {
+                            pending_delete_save_name = it.name;
+                            ImGui::OpenPopup("delete_save_confirm");
+                        }
+                        ImGui::PopID();
                     }
+                }
+                if (ImGui::BeginPopupModal("delete_save_confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                    ImGui::PushFont(fonts.body);
+                    ImGui::Text("%s: %s", Tr("Delete save"), pending_delete_save_name.c_str());
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("A safety backup of current saves will be created first."));
                     ImGui::PopFont();
+                    ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+                    if (ImGui::Button(Tr("Delete"), ImVec2(120.0f * s, 34.0f * s))) {
+                        std::filesystem::path safety;
+                        std::string berr;
+                        BackupSavesFolder(saves_dir, backups_dir, safety, berr);
+                        std::error_code rec;
+                        const auto target = saves_dir / pending_delete_save_name;
+                        const bool is_d = std::filesystem::is_directory(target, rec);
+                        if (is_d) std::filesystem::remove_all(target, rec);
+                        else std::filesystem::remove(target, rec);
+                        if (!rec) {
+                            saves_status_text = std::string(Tr("Deleted")) + ": " + pending_delete_save_name;
+                            saves_status_col = kColOk;
+                            show_toast(Tr("Save deleted"), kColOk);
+                        } else {
+                            saves_status_text = rec.message();
+                            saves_status_col = kColFail;
+                            show_toast(Tr("Delete failed"), kColFail);
+                        }
+                        pending_delete_save_name.clear();
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button(Tr("Cancel"), ImVec2(100.0f * s, 34.0f * s))) {
+                        pending_delete_save_name.clear();
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::EndPopup();
                 }
                 ImGui::EndChild();
                 ImGui::SameLine(0.0f, sv_gap);
@@ -4124,17 +4196,50 @@ int main(int argc, char** argv) {
                         ImGui::PushFont(fonts.mono);
                         ImGui::TextColored(Rgba(kColWhite), "%s", b.id.c_str());
                         ImGui::PopFont();
-                        ImGui::SameLine(sv_rw - 210.0f * s);
+                        ImGui::SameLine(sv_rw - 294.0f * s);
                         ImGui::PushFont(fonts.small);
                         ImGui::TextColored(Rgba(kColTextMuted), "%zu / %s", b.file_count, FormatBytesShort(b.bytes).c_str());
                         ImGui::PopFont();
-                        ImGui::SameLine(sv_rw - 104.0f * s);
+                        ImGui::SameLine(sv_rw - 196.0f * s);
                         if (ImGui::SmallButton(Tr("Restore"))) {
                             pending_restore_backup_id = b.id;
                             ImGui::OpenPopup("restore_backup_confirm");
                         }
+                        ImGui::SameLine(sv_rw - 104.0f * s);
+                        if (ImGui::SmallButton(Tr("Delete"))) {
+                            pending_delete_backup_id = b.id;
+                            ImGui::OpenPopup("delete_backup_confirm");
+                        }
                         ImGui::PopID();
                     }
+                }
+                if (ImGui::BeginPopupModal("delete_backup_confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                    ImGui::PushFont(fonts.body);
+                    ImGui::Text("%s: %s", Tr("Delete backup"), pending_delete_backup_id.c_str());
+                    ImGui::TextColored(Rgba(kColWarn), "%s", Tr("This removes the file or folder permanently."));
+                    ImGui::PopFont();
+                    ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+                    if (ImGui::Button(Tr("Delete"), ImVec2(120.0f * s, 34.0f * s))) {
+                        std::error_code rec;
+                        std::filesystem::remove_all(backups_dir / pending_delete_backup_id, rec);
+                        if (!rec) {
+                            saves_status_text = std::string(Tr("Deleted")) + ": " + pending_delete_backup_id;
+                            saves_status_col = kColOk;
+                            show_toast(Tr("Backup deleted"), kColOk);
+                        } else {
+                            saves_status_text = rec.message();
+                            saves_status_col = kColFail;
+                            show_toast(Tr("Delete failed"), kColFail);
+                        }
+                        pending_delete_backup_id.clear();
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button(Tr("Cancel"), ImVec2(100.0f * s, 34.0f * s))) {
+                        pending_delete_backup_id.clear();
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::EndPopup();
                 }
                 if (ImGui::BeginPopupModal("restore_backup_confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
                     ImGui::PushFont(fonts.body);
@@ -4315,9 +4420,12 @@ int main(int argc, char** argv) {
                 const float ecw = (cw - gap) * 0.5f;
                 const float ech = 286.0f * s;
                 auto ecard = [&](int idx, const char* title, const char* sub, const char* desc, const char* exe_name) {
-                    const bool active = (cfg.engine == (idx == 1 ? "compatibility" : "blackwall"));
-                    const bool installed = !DiscoverSiblingRunner(argc > 0 ? argv[0] : nullptr,
-                                                                  idx == 1 ? "compatibility" : "blackwall").empty();
+                    const char* eng_id = (idx == 1 ? "compatibility" : "blackwall");
+                    const bool active = (cfg.engine == eng_id);
+                    std::error_code iec;
+                    const bool installed = !DiscoverSiblingRunner(argc > 0 ? argv[0] : nullptr, eng_id).empty() ||
+                                           (active && !cfg.runner_path.empty() &&
+                                            std::filesystem::exists(cfg.runner_path, iec) && !iec);
                     ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(active ? 0x1D1014FFU : 0x14141BFFU, 0.94f));
                     ImGui::PushStyleColor(ImGuiCol_Border, Rgba(active ? kColCrimson : 0xFFFFFF18U, active ? 0.80f : 1.0f));
                     ImGui::BeginChild(idx == 0 ? "ec_bw" : "ec_cp", ImVec2(ecw, ech), ImGuiChildFlags_Borders);
@@ -4363,7 +4471,7 @@ int main(int argc, char** argv) {
                       "blackwall.exe");
                 ImGui::SameLine(0.0f, gap);
                 ecard(1, "Blackwall Compatibility", Tr("SECOND ENGINE"),
-                      Tr("Windows D3D12 compatibility runtime with translated and native paths, F1 overlay, and isolated shader cache."),
+                      Tr("Windows D3D12 compatibility runtime with translated and native paths, F10/F9 overlay, and isolated shader cache."),
                       "bwcompat.exe");
 
                 ImGui::Dummy(ImVec2(0.0f, 22.0f * s));
