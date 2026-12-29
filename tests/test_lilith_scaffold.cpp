@@ -14,6 +14,7 @@
 #include "lilith_config.hpp"
 #include "lilith_diag.hpp"
 #include "lilith_env.hpp"
+#include "lilith_i18n.hpp"
 #include "lilith_import.hpp"
 #include "lilith_json.hpp"
 #include "lilith_runner.hpp"
@@ -750,6 +751,19 @@ int main() {
         SX_REQUIRE(pcfg.compat_ray_reconstruction == "on");
         SX_REQUIRE(pcfg.compat_max_rt);
         SX_REQUIRE(pcfg.frame_cap == 60);
+        SX_REQUIRE(lilith::EstimateCompatVramGib(pcfg) > lilith::EstimateCompatVramGib(lilith::LauncherConfig{}));
+        SX_REQUIRE(lilith::CountNonDefaultCompatSettings(pcfg) >= 5);
+
+        lilith::LauncherConfig bal;
+        lilith::ApplyCompatibilityPreset(bal, "balanced");
+        SX_REQUIRE(lilith::DetectCompatibilityPreset(bal) == "balanced");
+        lilith::ApplyCompatibilityPreset(bal, "max-fps");
+        SX_REQUIRE(lilith::DetectCompatibilityPreset(bal) == "max-fps");
+
+        lilith::i18n::SetLanguage("pt-PT");
+        SX_REQUIRE(std::string(lilith::i18n::Tr("Settings")) != "Settings");
+        lilith::i18n::SetLanguage("en");
+        SX_REQUIRE(std::string(lilith::i18n::Tr("Settings")) == "Settings");
 
         const lilith::StageCommand cwarm =
             lilith::BuildStageCommand(lilith::LaunchStage::kWarmup, ccfg, {}, false);

@@ -96,6 +96,7 @@ bool IsInAllowedList(std::string_view val, std::string_view allowed_csv) {
     return false;
 }
 
+const char* const kAllowedLauncherLanguages = "auto,en,ar,de,es,fr,it,ja,ko,pl,pt-BR,pt-PT,ru,tr,vi,zh-CN,zh-TW";
 const char* const kAllowedConsoles = "series-x,series-s";
 const char* const kAllowedResolutions = "auto,1280x720,1280x800,1920x1080,2560x1440,3440x1440,3840x2160";
 const char* const kAllowedDisplayModes = "auto,borderless,windowed";
@@ -189,6 +190,8 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
         {"schema_version", ConfigFieldType::kInt, "1", 1, kConfigSchemaVersion, nullptr, "integer in [1, 1]"},
         {"setup_complete", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
         {"engine", ConfigFieldType::kEnum, "blackwall", 0, 0, "blackwall,compatibility", "one of {blackwall, compatibility}"},
+        {"launcher_language", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedLauncherLanguages, "auto or supported UI locale"},
+        {"active_profile", ConfigFieldType::kString, "Default", 0, 0, nullptr, "active named profile"},
         {"compat_renderer", ConfigFieldType::kEnum, "auto", 0, 0, "auto,translated,native", "one of {auto, translated, native}"},
         {"compat_exe_path", ConfigFieldType::kPath, "", 0, 0, nullptr, "empty or absolute path to title .exe for Blackwall Compatibility"},
         {"runner_path", ConfigFieldType::kPath, "", 0, 0, nullptr, "exists, absolute, .exe on Windows, != launcher, not in package_dir"},
@@ -505,6 +508,10 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
         }
     }
     read_string("compat_exe_path", cfg.compat_exe_path);
+    read_string("launcher_language", cfg.launcher_language);
+    if (cfg.launcher_language.empty()) cfg.launcher_language = "auto";
+    read_string("active_profile", cfg.active_profile);
+    if (cfg.active_profile.empty()) cfg.active_profile = "Default";
     read_string("runner_path", cfg.runner_path);
     read_string("package_dir", cfg.package_dir);
     read_string("cache_root", cfg.cache_root);
@@ -631,6 +638,8 @@ std::string SerializeConfig(const LauncherConfig& cfg) {
     obj.Set("schema_version", json::Value::MakeInt(cfg.schema_version));
     obj.Set("setup_complete", json::Value::MakeBool(cfg.setup_complete));
     obj.Set("engine", json::Value::MakeString(cfg.engine));
+    obj.Set("launcher_language", json::Value::MakeString(cfg.launcher_language));
+    obj.Set("active_profile", json::Value::MakeString(cfg.active_profile));
     obj.Set("compat_renderer", json::Value::MakeString(cfg.compat_renderer));
     obj.Set("compat_exe_path", json::Value::MakeString(cfg.compat_exe_path));
     obj.Set("runner_path", json::Value::MakeString(cfg.runner_path));
@@ -1071,7 +1080,58 @@ std::filesystem::path EngineProfileDir(const std::filesystem::path& data_root, s
 }
 
 void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id) {
-    if (preset_id == "series-s") {
+    if (preset_id == "max-fps") {
+        cfg.compat_upscaler = (cfg.compat_upscaler == "dlss" || cfg.compat_upscaler == "xess") ? cfg.compat_upscaler : "fsr";
+        cfg.compat_upscaler_mode = "performance";
+        cfg.compat_texture_detail = "1 level down";
+        cfg.compat_aniso_16 = false;
+        cfg.compat_full_reflections = false;
+        cfg.compat_draw_scale = "50%";
+        cfg.compat_crowd_density = "50%";
+        cfg.compat_traffic_density = "50%";
+        cfg.compat_max_rt = false;
+        cfg.compat_ray_reconstruction = "off";
+    } else if (preset_id == "performance") {
+        cfg.compat_upscaler = (cfg.compat_upscaler == "dlss" || cfg.compat_upscaler == "xess") ? cfg.compat_upscaler : "fsr";
+        cfg.compat_upscaler_mode = "balanced";
+        cfg.compat_texture_detail = "full";
+        cfg.compat_aniso_16 = false;
+        cfg.compat_full_reflections = false;
+        cfg.compat_draw_scale = "75%";
+        cfg.compat_crowd_density = "50%";
+        cfg.compat_traffic_density = "50%";
+        cfg.compat_max_rt = false;
+        cfg.compat_ray_reconstruction = "off";
+    } else if (preset_id == "balanced") {
+        cfg.compat_upscaler = (cfg.compat_upscaler == "dlss" || cfg.compat_upscaler == "xess") ? cfg.compat_upscaler : "fsr";
+        cfg.compat_upscaler_mode = "quality";
+        cfg.compat_texture_detail = "full";
+        cfg.compat_aniso_16 = false;
+        cfg.compat_full_reflections = false;
+        cfg.compat_draw_scale = "75%";
+        cfg.compat_crowd_density = "75%";
+        cfg.compat_traffic_density = "75%";
+        cfg.compat_max_rt = false;
+    } else if (preset_id == "quality") {
+        cfg.compat_upscaler = (cfg.compat_upscaler == "dlss" || cfg.compat_upscaler == "xess") ? cfg.compat_upscaler : "fsr";
+        cfg.compat_upscaler_mode = "quality";
+        cfg.compat_texture_detail = "full";
+        cfg.compat_aniso_16 = true;
+        cfg.compat_full_reflections = false;
+        cfg.compat_draw_scale = "100%";
+        cfg.compat_crowd_density = "100%";
+        cfg.compat_traffic_density = "100%";
+    } else if (preset_id == "max-quality") {
+        cfg.compat_upscaler = (cfg.compat_upscaler == "dlss" || cfg.compat_upscaler == "xess") ? cfg.compat_upscaler : "fsr";
+        cfg.compat_upscaler_mode = "ultra quality";
+        cfg.compat_texture_detail = "full";
+        cfg.compat_aniso_16 = true;
+        cfg.compat_full_reflections = true;
+        cfg.compat_rt_far_objects = true;
+        cfg.compat_draw_scale = "125%";
+        cfg.compat_crowd_density = "125%";
+        cfg.compat_traffic_density = "125%";
+    } else if (preset_id == "series-s") {
         cfg.compat_console = "series-s";
         cfg.compat_upscaler = "fsr";
         cfg.compat_upscaler_mode = "balanced";
@@ -1131,6 +1191,8 @@ void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id) {
         cfg.compat_texture_detail = def.compat_texture_detail;
         cfg.compat_aniso_16 = def.compat_aniso_16;
         cfg.compat_draw_scale = def.compat_draw_scale;
+        cfg.compat_crowd_density = def.compat_crowd_density;
+        cfg.compat_traffic_density = def.compat_traffic_density;
         cfg.compat_frame_generation = def.compat_frame_generation;
         cfg.compat_frame_generator = def.compat_frame_generator;
         cfg.compat_reflex = def.compat_reflex;
@@ -1143,6 +1205,126 @@ void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id) {
         cfg.compat_rt_far_objects = def.compat_rt_far_objects;
         cfg.frame_cap = def.frame_cap;
     }
+}
+
+std::string DetectCompatibilityPreset(const LauncherConfig& cfg) {
+    if (cfg.compat_upscaler_mode == "performance" && cfg.compat_texture_detail == "1 level down" &&
+        cfg.compat_draw_scale == "50%" && cfg.compat_crowd_density == "50%" && !cfg.compat_full_reflections) {
+        return "max-fps";
+    }
+    if (cfg.compat_upscaler_mode == "balanced" && cfg.compat_texture_detail == "full" &&
+        cfg.compat_draw_scale == "75%" && cfg.compat_crowd_density == "50%" && !cfg.compat_full_reflections) {
+        return "performance";
+    }
+    if (cfg.compat_upscaler_mode == "quality" && cfg.compat_texture_detail == "full" &&
+        cfg.compat_draw_scale == "75%" && cfg.compat_crowd_density == "75%" && !cfg.compat_full_reflections) {
+        return "balanced";
+    }
+    if (cfg.compat_upscaler_mode == "quality" && cfg.compat_texture_detail == "full" &&
+        cfg.compat_draw_scale == "100%" && cfg.compat_crowd_density == "100%" && cfg.compat_aniso_16 &&
+        !cfg.compat_full_reflections) {
+        return "quality";
+    }
+    if (cfg.compat_upscaler_mode == "ultra quality" && cfg.compat_texture_detail == "full" &&
+        cfg.compat_draw_scale == "125%" && cfg.compat_full_reflections && cfg.compat_aniso_16) {
+        return "max-quality";
+    }
+    return "custom";
+}
+
+double EstimateCompatVramGib(const LauncherConfig& cfg) {
+    double gb = (cfg.compat_console == "series-s") ? 6.2 : 8.1;
+    if (cfg.compat_resolution == "2560x1440") gb += 0.6;
+    else if (cfg.compat_resolution == "3440x1440") gb += 0.9;
+    else if (cfg.compat_resolution == "3840x2160") gb += 1.5;
+    else if (cfg.compat_resolution == "1280x720" || cfg.compat_resolution == "1280x800") gb -= 0.4;
+    if (cfg.compat_texture_detail == "1 level down") gb -= 0.9;
+    else if (cfg.compat_texture_detail == "2 levels down") gb -= 1.6;
+    if (cfg.compat_max_rt) gb += 0.7;
+    if (cfg.compat_full_reflections) gb += 0.4;
+    if (cfg.compat_rt_far_objects) gb += 0.3;
+    if (cfg.compat_ray_reconstruction != "off") gb += 0.4;
+    if (cfg.compat_frame_generation == "2x") gb += 0.5;
+    else if (cfg.compat_frame_generation == "3x" || cfg.compat_frame_generation == "4x") gb += 0.8;
+    if (cfg.compat_upscaler_mode == "native") gb += 0.5;
+    else if (cfg.compat_upscaler_mode == "performance" || cfg.compat_upscaler_mode == "ultra performance") gb -= 0.4;
+    return std::clamp(gb, 3.5, 24.0);
+}
+
+int CountNonDefaultCompatSettings(const LauncherConfig& cfg) {
+    const LauncherConfig d;
+    int n = 0;
+    if (cfg.compat_console != d.compat_console) ++n;
+    if (cfg.compat_renderer != d.compat_renderer) ++n;
+    if (cfg.compat_resolution != d.compat_resolution) ++n;
+    if (cfg.compat_display_mode != d.compat_display_mode) ++n;
+    if (cfg.compat_vsync != d.compat_vsync) ++n;
+    if (cfg.compat_allow_tearing != d.compat_allow_tearing) ++n;
+    if (cfg.compat_hdr != d.compat_hdr) ++n;
+    if (cfg.compat_hdr_paper_white != d.compat_hdr_paper_white) ++n;
+    if (cfg.compat_hdr_peak_nits != d.compat_hdr_peak_nits) ++n;
+    if (cfg.compat_ultrawide != d.compat_ultrawide) ++n;
+    if (cfg.compat_skip_intro != d.compat_skip_intro) ++n;
+    if (cfg.compat_fast_startup != d.compat_fast_startup) ++n;
+    if (cfg.compat_hide_pipeline_banner != d.compat_hide_pipeline_banner) ++n;
+    if (cfg.compat_perf_overlay != d.compat_perf_overlay) ++n;
+    if (cfg.compat_game_language != d.compat_game_language) ++n;
+    if (cfg.compat_upscaler != d.compat_upscaler) ++n;
+    if (cfg.compat_upscaler_mode != d.compat_upscaler_mode) ++n;
+    if (cfg.compat_dlss_preset != d.compat_dlss_preset) ++n;
+    if (cfg.compat_rr_preset != d.compat_rr_preset) ++n;
+    if (cfg.compat_dlss_int8 != d.compat_dlss_int8) ++n;
+    if (cfg.compat_dlss_int8_fg_engine != d.compat_dlss_int8_fg_engine) ++n;
+    if (cfg.compat_sharpening != d.compat_sharpening) ++n;
+    if (cfg.compat_sharpener != d.compat_sharpener) ++n;
+    if (cfg.compat_frame_generation != d.compat_frame_generation) ++n;
+    if (cfg.compat_frame_generator != d.compat_frame_generator) ++n;
+    if (cfg.compat_reflex != d.compat_reflex) ++n;
+    if (cfg.compat_ray_reconstruction != d.compat_ray_reconstruction) ++n;
+    if (cfg.compat_max_rt != d.compat_max_rt) ++n;
+    if (cfg.compat_texture_detail != d.compat_texture_detail) ++n;
+    if (cfg.compat_aniso_16 != d.compat_aniso_16) ++n;
+    if (cfg.compat_full_reflections != d.compat_full_reflections) ++n;
+    if (cfg.compat_draw_scale != d.compat_draw_scale) ++n;
+    if (cfg.compat_crowd_density != d.compat_crowd_density) ++n;
+    if (cfg.compat_traffic_density != d.compat_traffic_density) ++n;
+    if (cfg.compat_depth_of_field != d.compat_depth_of_field) ++n;
+    if (cfg.compat_vignette != d.compat_vignette) ++n;
+    if (cfg.compat_aim_vignette != d.compat_aim_vignette) ++n;
+    if (cfg.compat_dark_edges != d.compat_dark_edges) ++n;
+    if (cfg.compat_heat_haze != d.compat_heat_haze) ++n;
+    if (cfg.compat_yellow_filter != d.compat_yellow_filter) ++n;
+    if (cfg.compat_rain_fix != d.compat_rain_fix) ++n;
+    if (cfg.compat_weather_fix != d.compat_weather_fix) ++n;
+    if (cfg.compat_shadow_fix != d.compat_shadow_fix) ++n;
+    if (cfg.compat_amd_foliage_fix != d.compat_amd_foliage_fix) ++n;
+    if (cfg.compat_rdna2_shadow_fix != d.compat_rdna2_shadow_fix) ++n;
+    if (cfg.compat_fog_filter != d.compat_fog_filter) ++n;
+    if (cfg.compat_steady_light != d.compat_steady_light) ++n;
+    if (cfg.compat_rt_far_objects != d.compat_rt_far_objects) ++n;
+    if (cfg.compat_first_person != d.compat_first_person) ++n;
+    if (cfg.compat_async_compute != d.compat_async_compute) ++n;
+    if (cfg.compat_large_pages != d.compat_large_pages) ++n;
+    if (cfg.compat_cache_max_gb != d.compat_cache_max_gb) ++n;
+    if (cfg.compat_stream_budget_mb != d.compat_stream_budget_mb) ++n;
+    if (cfg.compat_card_budget_mb != d.compat_card_budget_mb) ++n;
+    if (cfg.compat_kept_mips_mb != d.compat_kept_mips_mb) ++n;
+    if (cfg.compat_dstorage_cache_gb != d.compat_dstorage_cache_gb) ++n;
+    if (cfg.compat_audio_headphones != d.compat_audio_headphones) ++n;
+    if (cfg.compat_mnk != d.compat_mnk) ++n;
+    if (cfg.compat_ds_haptics != d.compat_ds_haptics) ++n;
+    if (cfg.compat_ds_triggers != d.compat_ds_triggers) ++n;
+    if (cfg.compat_ds_touchpad != d.compat_ds_touchpad) ++n;
+    if (cfg.compat_ds_speaker != d.compat_ds_speaker) ++n;
+    if (cfg.compat_ds_lightbar != d.compat_ds_lightbar) ++n;
+    if (cfg.compat_ds_ps5_feel != d.compat_ds_ps5_feel) ++n;
+    if (cfg.compat_xbox_led != d.compat_xbox_led) ++n;
+    if (cfg.compat_xbox_triggers != d.compat_xbox_triggers) ++n;
+    if (cfg.compat_achievements != d.compat_achievements) ++n;
+    if (cfg.compat_achievement_toasts != d.compat_achievement_toasts) ++n;
+    if (!cfg.compat_mods_dir.empty()) ++n;
+    if (cfg.frame_cap != d.frame_cap) ++n;
+    return n;
 }
 
 }  // namespace lilith

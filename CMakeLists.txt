@@ -35,6 +35,7 @@ add_library(lilith_core STATIC
     src/lilith_runner.cpp
     src/lilith_diag.cpp
     src/lilith_import.cpp
+    src/lilith_i18n.cpp
 )
 target_include_directories(lilith_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"

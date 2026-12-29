@@ -41,6 +41,8 @@ struct LauncherConfig {
     int schema_version = kConfigSchemaVersion;
     bool setup_complete = false;
     std::string engine = "blackwall";
+    std::string launcher_language = "auto";
+    std::string active_profile = "Default";
     std::string compat_renderer = "auto";
     std::string compat_exe_path;
     std::string runner_path;
@@ -138,8 +140,15 @@ struct LauncherConfig {
     std::vector<std::pair<std::string, json::Value>> unknown_fields;
 };
 
-// Applies a named Compatibility graphics preset ("default", "series-s", "series-x", "ps5-pro").
+// Applies a named Compatibility preset ("default", "max-fps", "performance", "balanced",
+// "quality", "max-quality", "series-s", "series-x", "ps5-pro").
 void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id);
+// Returns matching preset id or "custom".
+std::string DetectCompatibilityPreset(const LauncherConfig& cfg);
+// Estimates VRAM consumption (GiB) for the Compatibility configuration.
+double EstimateCompatVramGib(const LauncherConfig& cfg);
+// Counts how many Compatibility settings differ from default.
+int CountNonDefaultCompatSettings(const LauncherConfig& cfg);
 
 struct ConfigLoadResult {
     bool ok = false;
