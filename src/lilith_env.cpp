@@ -67,46 +67,46 @@ bool IsManagedSwitch(std::string_view key) {
 
 bool IsManagedCompatSwitch(std::string_view key) {
     static const char* const kCompatSwitches[] = {
-        "LARP_ENGINE",
-        "LARP_GAME_DIR",
-        "LARP_CACHE_DIR",
-        "LARP_DATA_DIR",
-        "LARP_FRAME_RATE",
-        "LARP_RESOLUTION",
-        "LARP_DISPLAY_MODE",
-        "LARP_VSYNC",
-        "LARP_HDR",
-        "LARP_HDR_PAPER_WHITE",
-        "LARP_HDR_PEAK_NITS",
-        "LARP_ULTRAWIDE",
-        "LARP_UPSCALER",
-        "LARP_UPSCALER_SCALE",
-        "LARP_SHARPENING",
-        "LARP_SHARPENER",
-        "LARP_FRAME_GENERATION",
-        "LARP_FRAME_GENERATOR",
-        "LARP_REFLEX",
-        "LARP_RR",
-        "LARP_RR_RAW_TITLE",
-        "LARP_TEXTURE_DETAIL",
-        "LARP_ANISO_16",
-        "LARP_FULL_REFLECTIONS",
-        "LARP_DRAW_SCALE",
-        "LARP_CROWD_DENSITY",
-        "LARP_TRAFFIC_DENSITY",
-        "LARP_DEPTH_OF_FIELD",
-        "LARP_VIGNETTE",
-        "LARP_HEAT_HAZE",
-        "LARP_YELLOW_FILTER",
-        "LARP_RAIN_FIX",
-        "LARP_FIRST_PERSON",
-        "LARP_ASYNC_COMPUTE",
-        "LARP_LARGE_PAGES",
-        "LARP_CACHE_MAX_GB",
-        "LARP_AUDIO_HEADPHONES",
-        "LARP_DS_HAPTICS",
-        "LARP_DS_TRIGGERS",
-        "LARP_DS_TOUCHPAD",
+        "BWCOMPAT_ENGINE",
+        "BWCOMPAT_GAME_DIR",
+        "BWCOMPAT_CACHE_DIR",
+        "BWCOMPAT_DATA_DIR",
+        "BWCOMPAT_FRAME_RATE",
+        "BWCOMPAT_RESOLUTION",
+        "BWCOMPAT_DISPLAY_MODE",
+        "BWCOMPAT_VSYNC",
+        "BWCOMPAT_HDR",
+        "BWCOMPAT_HDR_PAPER_WHITE",
+        "BWCOMPAT_HDR_PEAK_NITS",
+        "BWCOMPAT_ULTRAWIDE",
+        "BWCOMPAT_UPSCALER",
+        "BWCOMPAT_UPSCALER_SCALE",
+        "BWCOMPAT_SHARPENING",
+        "BWCOMPAT_SHARPENER",
+        "BWCOMPAT_FRAME_GENERATION",
+        "BWCOMPAT_FRAME_GENERATOR",
+        "BWCOMPAT_REFLEX",
+        "BWCOMPAT_RR",
+        "BWCOMPAT_RR_RAW_TITLE",
+        "BWCOMPAT_TEXTURE_DETAIL",
+        "BWCOMPAT_ANISO_16",
+        "BWCOMPAT_FULL_REFLECTIONS",
+        "BWCOMPAT_DRAW_SCALE",
+        "BWCOMPAT_CROWD_DENSITY",
+        "BWCOMPAT_TRAFFIC_DENSITY",
+        "BWCOMPAT_DEPTH_OF_FIELD",
+        "BWCOMPAT_VIGNETTE",
+        "BWCOMPAT_HEAT_HAZE",
+        "BWCOMPAT_YELLOW_FILTER",
+        "BWCOMPAT_RAIN_FIX",
+        "BWCOMPAT_FIRST_PERSON",
+        "BWCOMPAT_ASYNC_COMPUTE",
+        "BWCOMPAT_LARGE_PAGES",
+        "BWCOMPAT_CACHE_MAX_GB",
+        "BWCOMPAT_AUDIO_HEADPHONES",
+        "BWCOMPAT_DS_HAPTICS",
+        "BWCOMPAT_DS_TRIGGERS",
+        "BWCOMPAT_DS_TOUCHPAD",
     };
     for (const char* name : kCompatSwitches) {
         if (EqualsCaseInsensitive(key, name)) {
@@ -265,24 +265,24 @@ EnvBuildResult BuildChildEnvironment(
         const std::filesystem::path profile_dir =
             EngineProfileDir(std::filesystem::path(cfg.data_root), "compatibility");
         if (!cfg.package_dir.empty()) {
-            result.env.emplace_back("LARP_GAME_DIR", cfg.package_dir);
+            result.env.emplace_back("BWCOMPAT_GAME_DIR", cfg.package_dir);
         }
         if (!cfg.cache_root.empty()) {
-            result.env.emplace_back("LARP_CACHE_DIR",
+            result.env.emplace_back("BWCOMPAT_CACHE_DIR",
                                     (std::filesystem::path(cfg.cache_root) / "compatibility").string());
         } else if (!cfg.data_root.empty()) {
-            result.env.emplace_back("LARP_CACHE_DIR", (profile_dir / "cache").string());
+            result.env.emplace_back("BWCOMPAT_CACHE_DIR", (profile_dir / "cache").string());
         }
         if (!cfg.data_root.empty()) {
-            result.env.emplace_back("LARP_DATA_DIR", (profile_dir / "data").string());
+            result.env.emplace_back("BWCOMPAT_DATA_DIR", (profile_dir / "data").string());
         }
         if (cfg.compat_renderer == "native") {
-            result.env.emplace_back("LARP_ENGINE", "native");
+            result.env.emplace_back("BWCOMPAT_ENGINE", "native");
         } else if (cfg.compat_renderer == "translated") {
-            result.env.emplace_back("LARP_ENGINE", "classic");
+            result.env.emplace_back("BWCOMPAT_ENGINE", "classic");
         }
         if (cfg.frame_cap >= 0) {
-            result.env.emplace_back("LARP_FRAME_RATE", std::to_string(cfg.frame_cap));
+            result.env.emplace_back("BWCOMPAT_FRAME_RATE", std::to_string(cfg.frame_cap));
         }
         auto emit_if_not = [&](const char* key, const std::string& val, std::string_view skip_val) {
             if (!val.empty() && val != skip_val) {
@@ -294,49 +294,49 @@ EnvBuildResult BuildChildEnvironment(
                 result.env.emplace_back(key, "1");
             }
         };
-        emit_if_not("LARP_RESOLUTION", cfg.compat_resolution, "auto");
-        emit_if_not("LARP_DISPLAY_MODE", cfg.compat_display_mode, "auto");
-        emit_if_not("LARP_VSYNC", cfg.compat_vsync, "auto");
-        emit_if_not("LARP_HDR", cfg.compat_hdr, "off");
+        emit_if_not("BWCOMPAT_RESOLUTION", cfg.compat_resolution, "auto");
+        emit_if_not("BWCOMPAT_DISPLAY_MODE", cfg.compat_display_mode, "auto");
+        emit_if_not("BWCOMPAT_VSYNC", cfg.compat_vsync, "auto");
+        emit_if_not("BWCOMPAT_HDR", cfg.compat_hdr, "off");
         if (cfg.compat_hdr_paper_white > 0) {
-            result.env.emplace_back("LARP_HDR_PAPER_WHITE", std::to_string(cfg.compat_hdr_paper_white));
+            result.env.emplace_back("BWCOMPAT_HDR_PAPER_WHITE", std::to_string(cfg.compat_hdr_paper_white));
         }
         if (cfg.compat_hdr_peak_nits > 0) {
-            result.env.emplace_back("LARP_HDR_PEAK_NITS", std::to_string(cfg.compat_hdr_peak_nits));
+            result.env.emplace_back("BWCOMPAT_HDR_PEAK_NITS", std::to_string(cfg.compat_hdr_peak_nits));
         }
-        emit_bool("LARP_ULTRAWIDE", cfg.compat_ultrawide);
-        emit_if_not("LARP_UPSCALER", cfg.compat_upscaler, "off");
-        emit_if_not("LARP_UPSCALER_SCALE", cfg.compat_upscaler_mode, "auto");
-        emit_if_not("LARP_SHARPENING", cfg.compat_sharpening, "auto");
+        emit_bool("BWCOMPAT_ULTRAWIDE", cfg.compat_ultrawide);
+        emit_if_not("BWCOMPAT_UPSCALER", cfg.compat_upscaler, "off");
+        emit_if_not("BWCOMPAT_UPSCALER_SCALE", cfg.compat_upscaler_mode, "auto");
+        emit_if_not("BWCOMPAT_SHARPENING", cfg.compat_sharpening, "auto");
         if (cfg.compat_sharpener != "rcas" && !cfg.compat_sharpener.empty()) {
-            result.env.emplace_back("LARP_SHARPENER", cfg.compat_sharpener);
+            result.env.emplace_back("BWCOMPAT_SHARPENER", cfg.compat_sharpener);
         }
-        emit_if_not("LARP_FRAME_GENERATION", cfg.compat_frame_generation, "off");
-        emit_if_not("LARP_FRAME_GENERATOR", cfg.compat_frame_generator, "auto");
-        emit_if_not("LARP_REFLEX", cfg.compat_reflex, "auto");
-        emit_if_not("LARP_RR", cfg.compat_ray_reconstruction, "off");
-        emit_bool("LARP_RR_RAW_TITLE", cfg.compat_max_rt);
-        emit_if_not("LARP_TEXTURE_DETAIL", cfg.compat_texture_detail, "full");
-        emit_bool("LARP_ANISO_16", cfg.compat_aniso_16);
-        emit_bool("LARP_FULL_REFLECTIONS", cfg.compat_full_reflections);
-        emit_if_not("LARP_DRAW_SCALE", cfg.compat_draw_scale, "auto");
-        emit_if_not("LARP_CROWD_DENSITY", cfg.compat_crowd_density, "auto");
-        emit_if_not("LARP_TRAFFIC_DENSITY", cfg.compat_traffic_density, "auto");
-        emit_if_not("LARP_DEPTH_OF_FIELD", cfg.compat_depth_of_field, "auto");
-        emit_if_not("LARP_VIGNETTE", cfg.compat_vignette, "auto");
-        emit_if_not("LARP_HEAT_HAZE", cfg.compat_heat_haze, "auto");
-        emit_if_not("LARP_YELLOW_FILTER", cfg.compat_yellow_filter, "auto");
-        emit_if_not("LARP_RAIN_FIX", cfg.compat_rain_fix, "auto");
-        emit_bool("LARP_FIRST_PERSON", cfg.compat_first_person);
-        emit_if_not("LARP_ASYNC_COMPUTE", cfg.compat_async_compute, "auto");
-        emit_bool("LARP_LARGE_PAGES", cfg.compat_large_pages);
+        emit_if_not("BWCOMPAT_FRAME_GENERATION", cfg.compat_frame_generation, "off");
+        emit_if_not("BWCOMPAT_FRAME_GENERATOR", cfg.compat_frame_generator, "auto");
+        emit_if_not("BWCOMPAT_REFLEX", cfg.compat_reflex, "auto");
+        emit_if_not("BWCOMPAT_RR", cfg.compat_ray_reconstruction, "off");
+        emit_bool("BWCOMPAT_RR_RAW_TITLE", cfg.compat_max_rt);
+        emit_if_not("BWCOMPAT_TEXTURE_DETAIL", cfg.compat_texture_detail, "full");
+        emit_bool("BWCOMPAT_ANISO_16", cfg.compat_aniso_16);
+        emit_bool("BWCOMPAT_FULL_REFLECTIONS", cfg.compat_full_reflections);
+        emit_if_not("BWCOMPAT_DRAW_SCALE", cfg.compat_draw_scale, "auto");
+        emit_if_not("BWCOMPAT_CROWD_DENSITY", cfg.compat_crowd_density, "auto");
+        emit_if_not("BWCOMPAT_TRAFFIC_DENSITY", cfg.compat_traffic_density, "auto");
+        emit_if_not("BWCOMPAT_DEPTH_OF_FIELD", cfg.compat_depth_of_field, "auto");
+        emit_if_not("BWCOMPAT_VIGNETTE", cfg.compat_vignette, "auto");
+        emit_if_not("BWCOMPAT_HEAT_HAZE", cfg.compat_heat_haze, "auto");
+        emit_if_not("BWCOMPAT_YELLOW_FILTER", cfg.compat_yellow_filter, "auto");
+        emit_if_not("BWCOMPAT_RAIN_FIX", cfg.compat_rain_fix, "auto");
+        emit_bool("BWCOMPAT_FIRST_PERSON", cfg.compat_first_person);
+        emit_if_not("BWCOMPAT_ASYNC_COMPUTE", cfg.compat_async_compute, "auto");
+        emit_bool("BWCOMPAT_LARGE_PAGES", cfg.compat_large_pages);
         if (cfg.compat_cache_max_gb > 0) {
-            result.env.emplace_back("LARP_CACHE_MAX_GB", std::to_string(cfg.compat_cache_max_gb));
+            result.env.emplace_back("BWCOMPAT_CACHE_MAX_GB", std::to_string(cfg.compat_cache_max_gb));
         }
-        emit_if_not("LARP_AUDIO_HEADPHONES", cfg.compat_audio_headphones, "auto");
-        emit_if_not("LARP_DS_HAPTICS", cfg.compat_ds_haptics, "auto");
-        emit_if_not("LARP_DS_TRIGGERS", cfg.compat_ds_triggers, "auto");
-        emit_if_not("LARP_DS_TOUCHPAD", cfg.compat_ds_touchpad, "auto");
+        emit_if_not("BWCOMPAT_AUDIO_HEADPHONES", cfg.compat_audio_headphones, "auto");
+        emit_if_not("BWCOMPAT_DS_HAPTICS", cfg.compat_ds_haptics, "auto");
+        emit_if_not("BWCOMPAT_DS_TRIGGERS", cfg.compat_ds_triggers, "auto");
+        emit_if_not("BWCOMPAT_DS_TOUCHPAD", cfg.compat_ds_touchpad, "auto");
         (void)unclean_end_dir;
     } else {
         // Write back non-default managed switches only (ENV-2).
@@ -370,7 +370,7 @@ EnvBuildResult BuildChildEnvironment(
               [](const auto& a, const auto& b) { return a.first < b.first; });
 
     for (const auto& kv : result.env) {
-        if (is_compat ? StartsWithCaseInsensitive(kv.first, "LARP_")
+        if (is_compat ? StartsWithCaseInsensitive(kv.first, "BWCOMPAT_")
                       : StartsWithCaseInsensitive(kv.first, "BLACKWALL_")) {
             result.blackwall_switches.push_back(kv);
         }

@@ -146,7 +146,7 @@ void ApplyKeyValue(
         }
     };
 
-    if (k == "game_dir" || k == "gamedir" || k == "package_dir" || k == "packagedir" || k == "larp_game_dir") {
+    if (k == "game_dir" || k == "gamedir" || k == "package_dir" || k == "packagedir" || k == "bwcompat_game_dir") {
         std::filesystem::path gp(v);
         if (gp.is_absolute()) {
             std::string perr;
@@ -154,119 +154,119 @@ void ApplyKeyValue(
         }
     } else if (k == "save_root" || k == "saveroot") {
         if (std::filesystem::path(v).is_absolute()) set_str(cfg.save_root, v);
-    } else if (k == "engine" || k == "larp_engine") {
+    } else if (k == "engine" || k == "bwcompat_engine") {
         if (vl == "native") set_str(cfg.compat_renderer, "native");
         else if (vl == "classic" || vl == "translated") set_str(cfg.compat_renderer, "translated");
         else if (vl == "auto") set_str(cfg.compat_renderer, "auto");
     } else if (k == "compat_renderer") {
         if (vl == "native" || vl == "translated" || vl == "auto") set_str(cfg.compat_renderer, vl);
     } else if (k == "frame_rate" || k == "framerate" || k == "frame_cap" || k == "framecap" ||
-               k == "larp_frame_rate" || k == "larp_frame_cap" || k == "blackwall_fcap") {
+               k == "bwcompat_frame_rate" || k == "bwcompat_frame_cap" || k == "blackwall_fcap") {
         if (vl == "off" || vl == "uncapped" || vl == "none") { cfg.frame_cap = -1; ++count; }
         else set_int(cfg.frame_cap, -1, 1000);
     } else if (k == "pipeline_workers" || k == "subrender_workers" || k == "subrenderworkers" ||
                k == "workers" || k == "blackwall_pipeline_workers") {
         set_int(cfg.pipeline_workers, 0, 128);
-    } else if (k == "resolution" || k == "larp_resolution" || k == "compat_resolution") {
+    } else if (k == "resolution" || k == "bwcompat_resolution" || k == "compat_resolution") {
         if (vl == "auto" || vl == "default") set_str(cfg.compat_resolution, "auto");
         else if (vl.find('x') != std::string::npos) set_str(cfg.compat_resolution, vl);
-    } else if (k == "display_mode" || k == "displaymode" || k == "larp_display_mode" || k == "compat_display_mode") {
+    } else if (k == "display_mode" || k == "displaymode" || k == "bwcompat_display_mode" || k == "compat_display_mode") {
         if (vl == "borderless" || vl == "fullscreen" || vl == "1") set_str(cfg.compat_display_mode, "borderless");
         else if (vl == "windowed" || vl == "0") set_str(cfg.compat_display_mode, "windowed");
         else if (vl == "auto") set_str(cfg.compat_display_mode, "auto");
-    } else if (k == "vsync" || k == "larp_vsync" || k == "compat_vsync") {
+    } else if (k == "vsync" || k == "bwcompat_vsync" || k == "compat_vsync") {
         if (vl == "auto") set_str(cfg.compat_vsync, "auto");
         else {
             bool b = false;
             if (ParseBoolWord(v, b)) set_str(cfg.compat_vsync, b ? "1" : "0");
         }
-    } else if (k == "hdr" || k == "larp_hdr" || k == "compat_hdr") {
+    } else if (k == "hdr" || k == "bwcompat_hdr" || k == "compat_hdr") {
         if (vl == "renodx" || vl == "2") set_str(cfg.compat_hdr, "renodx");
         else if (vl == "on" || vl == "hdr10" || vl == "true" || vl == "1") set_str(cfg.compat_hdr, "on");
         else if (vl == "off" || vl == "false" || vl == "0" || vl == "sdr") set_str(cfg.compat_hdr, "off");
-    } else if (k == "hdr_paper_white" || k == "hdrpaperwhite" || k == "larp_hdr_paper_white") {
+    } else if (k == "hdr_paper_white" || k == "hdrpaperwhite" || k == "bwcompat_hdr_paper_white") {
         set_int(cfg.compat_hdr_paper_white, 0, 500);
-    } else if (k == "hdr_peak_nits" || k == "hdrpeaknits" || k == "larp_hdr_peak_nits" || k == "hdr_peak_brightness") {
+    } else if (k == "hdr_peak_nits" || k == "hdrpeaknits" || k == "bwcompat_hdr_peak_nits" || k == "hdr_peak_brightness") {
         set_int(cfg.compat_hdr_peak_nits, 0, 4000);
-    } else if (k == "ultrawide" || k == "larp_ultrawide" || k == "compat_ultrawide") {
+    } else if (k == "ultrawide" || k == "bwcompat_ultrawide" || k == "compat_ultrawide") {
         set_bool(cfg.compat_ultrawide);
-    } else if (k == "upscaler" || k == "larp_upscaler" || k == "compat_upscaler") {
+    } else if (k == "upscaler" || k == "bwcompat_upscaler" || k == "compat_upscaler") {
         if (vl == "dlss" || vl == "1") set_str(cfg.compat_upscaler, "dlss");
         else if (vl == "fsr" || vl == "2") set_str(cfg.compat_upscaler, "fsr");
         else if (vl == "xess" || vl == "3") set_str(cfg.compat_upscaler, "xess");
         else if (vl == "off" || vl == "0" || vl == "none" || vl == "taau") set_str(cfg.compat_upscaler, "off");
-    } else if (k == "upscaler_mode" || k == "upscalermode" || k == "larp_upscaler_scale" || k == "compat_upscaler_mode") {
+    } else if (k == "upscaler_mode" || k == "upscalermode" || k == "bwcompat_upscaler_scale" || k == "compat_upscaler_mode") {
         if (vl == "ultra_quality" || vl == "ultra quality") set_str(cfg.compat_upscaler_mode, "ultra quality");
         else if (vl == "ultra_performance" || vl == "ultra performance") set_str(cfg.compat_upscaler_mode, "ultra performance");
         else if (vl == "native" || vl == "dlaa" || vl == "quality" || vl == "balanced" || vl == "performance" || vl == "auto") {
             set_str(cfg.compat_upscaler_mode, vl == "dlaa" ? "native" : vl);
         }
-    } else if (k == "upscaler_sharpening" || k == "sharpening" || k == "larp_sharpening" || k == "compat_sharpening") {
+    } else if (k == "upscaler_sharpening" || k == "sharpening" || k == "bwcompat_sharpening" || k == "compat_sharpening") {
         set_str(cfg.compat_sharpening, vl == "1.0" ? "1" : vl);
-    } else if (k == "upscaler_sharpener" || k == "sharpener" || k == "larp_sharpener" || k == "compat_sharpener") {
+    } else if (k == "upscaler_sharpener" || k == "sharpener" || k == "bwcompat_sharpener" || k == "compat_sharpener") {
         if (vl == "rcas" || vl == "cas") set_str(cfg.compat_sharpener, vl);
-    } else if (k == "frame_generation" || k == "framegeneration" || k == "larp_frame_generation" || k == "compat_frame_generation") {
+    } else if (k == "frame_generation" || k == "framegeneration" || k == "bwcompat_frame_generation" || k == "compat_frame_generation") {
         if (vl == "off" || vl == "0") set_str(cfg.compat_frame_generation, "off");
         else if (vl == "2x" || vl == "1") set_str(cfg.compat_frame_generation, "2x");
         else if (vl == "3x" || vl == "2") set_str(cfg.compat_frame_generation, "3x");
         else if (vl == "4x" || vl == "3") set_str(cfg.compat_frame_generation, "4x");
-    } else if (k == "frame_generator" || k == "framegenerator" || k == "larp_frame_generator" || k == "compat_frame_generator") {
+    } else if (k == "frame_generator" || k == "framegenerator" || k == "bwcompat_frame_generator" || k == "compat_frame_generator") {
         if (vl == "dlss" || vl == "1") set_str(cfg.compat_frame_generator, "dlss");
         else if (vl == "fsr" || vl == "2") set_str(cfg.compat_frame_generator, "fsr");
         else if (vl == "xess" || vl == "3") set_str(cfg.compat_frame_generator, "xess");
         else if (vl == "auto") set_str(cfg.compat_frame_generator, "auto");
-    } else if (k == "reflex" || k == "larp_reflex" || k == "compat_reflex") {
+    } else if (k == "reflex" || k == "bwcompat_reflex" || k == "compat_reflex") {
         if (vl == "boost" || vl == "2") set_str(cfg.compat_reflex, "boost");
         else if (vl == "on" || vl == "1" || vl == "true") set_str(cfg.compat_reflex, "on");
         else if (vl == "off" || vl == "0" || vl == "false") set_str(cfg.compat_reflex, "off");
         else if (vl == "auto") set_str(cfg.compat_reflex, "auto");
-    } else if (k == "ray_reconstruction" || k == "rayreconstruction" || k == "larp_rr" || k == "compat_ray_reconstruction") {
+    } else if (k == "ray_reconstruction" || k == "rayreconstruction" || k == "bwcompat_rr" || k == "compat_ray_reconstruction") {
         if (vl == "force on" || vl == "force_on" || vl == "2") set_str(cfg.compat_ray_reconstruction, "force on");
         else if (vl == "on" || vl == "1" || vl == "true") set_str(cfg.compat_ray_reconstruction, "on");
         else if (vl == "off" || vl == "0" || vl == "false") set_str(cfg.compat_ray_reconstruction, "off");
-    } else if (k == "beer_rr" || k == "max_rt" || k == "larp_rr_raw_title" || k == "compat_max_rt") {
+    } else if (k == "beer_rr" || k == "max_rt" || k == "bwcompat_rr_raw_title" || k == "compat_max_rt") {
         set_bool(cfg.compat_max_rt);
-    } else if (k == "texture_detail" || k == "texturedetail" || k == "larp_texture_detail" || k == "compat_texture_detail") {
+    } else if (k == "texture_detail" || k == "texturedetail" || k == "bwcompat_texture_detail" || k == "compat_texture_detail") {
         if (vl == "full" || vl == "0") set_str(cfg.compat_texture_detail, "full");
         else if (vl == "1" || vl == "1 level down" || vl == "1_level_down") set_str(cfg.compat_texture_detail, "1 level down");
         else if (vl == "2" || vl == "2 levels down" || vl == "2_levels_down") set_str(cfg.compat_texture_detail, "2 levels down");
-    } else if (k == "aniso_16" || k == "larp_aniso_16" || k == "compat_aniso_16") {
+    } else if (k == "aniso_16" || k == "bwcompat_aniso_16" || k == "compat_aniso_16") {
         set_bool(cfg.compat_aniso_16);
-    } else if (k == "full_reflections" || k == "fullreflections" || k == "larp_full_reflections" || k == "compat_full_reflections") {
+    } else if (k == "full_reflections" || k == "fullreflections" || k == "bwcompat_full_reflections" || k == "compat_full_reflections") {
         set_bool(cfg.compat_full_reflections);
-    } else if (k == "draw_scale" || k == "drawscale" || k == "larp_draw_scale" || k == "compat_draw_scale") {
+    } else if (k == "draw_scale" || k == "drawscale" || k == "bwcompat_draw_scale" || k == "compat_draw_scale") {
         set_str(cfg.compat_draw_scale, vl);
-    } else if (k == "crowd_density" || k == "crowddensity" || k == "larp_crowd_density" || k == "compat_crowd_density") {
+    } else if (k == "crowd_density" || k == "crowddensity" || k == "bwcompat_crowd_density" || k == "compat_crowd_density") {
         set_str(cfg.compat_crowd_density, vl);
-    } else if (k == "traffic_density" || k == "trafficdensity" || k == "larp_traffic_density" || k == "compat_traffic_density") {
+    } else if (k == "traffic_density" || k == "trafficdensity" || k == "bwcompat_traffic_density" || k == "compat_traffic_density") {
         set_str(cfg.compat_traffic_density, vl);
-    } else if (k == "depth_of_field" || k == "depthoffield" || k == "larp_depth_of_field" || k == "compat_depth_of_field") {
+    } else if (k == "depth_of_field" || k == "depthoffield" || k == "bwcompat_depth_of_field" || k == "compat_depth_of_field") {
         set_tri(cfg.compat_depth_of_field);
-    } else if (k == "vignette" || k == "larp_vignette" || k == "compat_vignette") {
+    } else if (k == "vignette" || k == "bwcompat_vignette" || k == "compat_vignette") {
         set_tri(cfg.compat_vignette);
-    } else if (k == "heat_haze" || k == "heathaze" || k == "larp_heat_haze" || k == "compat_heat_haze") {
+    } else if (k == "heat_haze" || k == "heathaze" || k == "bwcompat_heat_haze" || k == "compat_heat_haze") {
         set_tri(cfg.compat_heat_haze);
-    } else if (k == "yellow_filter" || k == "yellowfilter" || k == "larp_yellow_filter" || k == "compat_yellow_filter") {
+    } else if (k == "yellow_filter" || k == "yellowfilter" || k == "bwcompat_yellow_filter" || k == "compat_yellow_filter") {
         set_str(cfg.compat_yellow_filter, vl);
-    } else if (k == "rain_fix" || k == "rainfix" || k == "larp_rain_fix" || k == "compat_rain_fix") {
+    } else if (k == "rain_fix" || k == "rainfix" || k == "bwcompat_rain_fix" || k == "compat_rain_fix") {
         set_tri(cfg.compat_rain_fix);
-    } else if (k == "first_person" || k == "firstperson" || k == "larp_first_person" || k == "compat_first_person") {
+    } else if (k == "first_person" || k == "firstperson" || k == "bwcompat_first_person" || k == "compat_first_person") {
         set_bool(cfg.compat_first_person);
-    } else if (k == "async_compute" || k == "asynccompute" || k == "larp_async_compute" || k == "compat_async_compute") {
+    } else if (k == "async_compute" || k == "asynccompute" || k == "bwcompat_async_compute" || k == "compat_async_compute") {
         set_tri(cfg.compat_async_compute);
-    } else if (k == "large_pages" || k == "largepages" || k == "larp_large_pages" || k == "compat_large_pages") {
+    } else if (k == "large_pages" || k == "largepages" || k == "bwcompat_large_pages" || k == "compat_large_pages") {
         set_bool(cfg.compat_large_pages);
-    } else if (k == "cache_max_gb" || k == "cachemaxgb" || k == "larp_cache_max_gb" || k == "compat_cache_max_gb") {
+    } else if (k == "cache_max_gb" || k == "cachemaxgb" || k == "bwcompat_cache_max_gb" || k == "compat_cache_max_gb") {
         set_int(cfg.compat_cache_max_gb, 0, 200);
-    } else if (k == "audio_headphones" || k == "larp_audio_headphones" || k == "compat_audio_headphones") {
+    } else if (k == "audio_headphones" || k == "bwcompat_audio_headphones" || k == "compat_audio_headphones") {
         if (vl == "auto") set_str(cfg.compat_audio_headphones, "auto");
         else if (vl == "1" || vl == "headphones" || vl == "true") set_str(cfg.compat_audio_headphones, "1");
         else if (vl == "0" || vl == "speakers" || vl == "false") set_str(cfg.compat_audio_headphones, "0");
-    } else if (k == "ds_haptics" || k == "dshaptics" || k == "larp_ds_haptics" || k == "compat_ds_haptics") {
+    } else if (k == "ds_haptics" || k == "dshaptics" || k == "bwcompat_ds_haptics" || k == "compat_ds_haptics") {
         set_tri(cfg.compat_ds_haptics);
-    } else if (k == "ds_triggers" || k == "dstriggers" || k == "larp_ds_triggers" || k == "compat_ds_triggers") {
+    } else if (k == "ds_triggers" || k == "dstriggers" || k == "bwcompat_ds_triggers" || k == "compat_ds_triggers") {
         set_tri(cfg.compat_ds_triggers);
-    } else if (k == "ds_touchpad" || k == "dstouchpad" || k == "larp_ds_touchpad" || k == "compat_ds_touchpad") {
+    } else if (k == "ds_touchpad" || k == "dstouchpad" || k == "bwcompat_ds_touchpad" || k == "compat_ds_touchpad") {
         set_tri(cfg.compat_ds_touchpad);
     }
 }

@@ -636,9 +636,9 @@ int main() {
 
         const std::vector<std::pair<std::string, std::string>> inherited = {
             {"LILITH_STAGE", "stale"},
-            {"LARP_FRAME_RATE", "999"},
-            {"LARP_HDR", "off"},
-            {"LARP_USER_EXTRA", "keep"},
+            {"BWCOMPAT_FRAME_RATE", "999"},
+            {"BWCOMPAT_HDR", "off"},
+            {"BWCOMPAT_USER_EXTRA", "keep"},
         };
         const lilith::EnvBuildResult cenv = lilith::BuildChildEnvironment(ccfg, inherited);
         auto find_cenv = [&](const std::string& k) -> std::string {
@@ -650,26 +650,26 @@ int main() {
             return "__UNSET__";
         };
         SX_REQUIRE(find_cenv("LILITH_STAGE") == "__UNSET__");
-        SX_REQUIRE(find_cenv("LARP_ENGINE") == "native");
-        SX_REQUIRE(find_cenv("LARP_GAME_DIR") == "C:\\Games\\Title");
-        SX_REQUIRE(find_cenv("LARP_CACHE_DIR") == (compat_prof / "cache").string());
-        SX_REQUIRE(find_cenv("LARP_DATA_DIR") == (compat_prof / "data").string());
-        SX_REQUIRE(find_cenv("LARP_FRAME_RATE") == "60");
-        SX_REQUIRE(find_cenv("LARP_RESOLUTION") == "2560x1440");
-        SX_REQUIRE(find_cenv("LARP_HDR") == "renodx");
-        SX_REQUIRE(find_cenv("LARP_HDR_PAPER_WHITE") == "200");
-        SX_REQUIRE(find_cenv("LARP_HDR_PEAK_NITS") == "1000");
-        SX_REQUIRE(find_cenv("LARP_ULTRAWIDE") == "1");
-        SX_REQUIRE(find_cenv("LARP_UPSCALER") == "fsr");
-        SX_REQUIRE(find_cenv("LARP_UPSCALER_SCALE") == "quality");
-        SX_REQUIRE(find_cenv("LARP_FRAME_GENERATION") == "2x");
-        SX_REQUIRE(find_cenv("LARP_FRAME_GENERATOR") == "fsr");
-        SX_REQUIRE(find_cenv("LARP_REFLEX") == "boost");
-        SX_REQUIRE(find_cenv("LARP_ANISO_16") == "1");
-        SX_REQUIRE(find_cenv("LARP_DRAW_SCALE") == "125%");
-        SX_REQUIRE(find_cenv("LARP_CACHE_MAX_GB") == "20");
-        SX_REQUIRE(find_cenv("LARP_DS_HAPTICS") == "on");
-        SX_REQUIRE(find_cenv("LARP_USER_EXTRA") == "keep");
+        SX_REQUIRE(find_cenv("BWCOMPAT_ENGINE") == "native");
+        SX_REQUIRE(find_cenv("BWCOMPAT_GAME_DIR") == "C:\\Games\\Title");
+        SX_REQUIRE(find_cenv("BWCOMPAT_CACHE_DIR") == (compat_prof / "cache").string());
+        SX_REQUIRE(find_cenv("BWCOMPAT_DATA_DIR") == (compat_prof / "data").string());
+        SX_REQUIRE(find_cenv("BWCOMPAT_FRAME_RATE") == "60");
+        SX_REQUIRE(find_cenv("BWCOMPAT_RESOLUTION") == "2560x1440");
+        SX_REQUIRE(find_cenv("BWCOMPAT_HDR") == "renodx");
+        SX_REQUIRE(find_cenv("BWCOMPAT_HDR_PAPER_WHITE") == "200");
+        SX_REQUIRE(find_cenv("BWCOMPAT_HDR_PEAK_NITS") == "1000");
+        SX_REQUIRE(find_cenv("BWCOMPAT_ULTRAWIDE") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_UPSCALER") == "fsr");
+        SX_REQUIRE(find_cenv("BWCOMPAT_UPSCALER_SCALE") == "quality");
+        SX_REQUIRE(find_cenv("BWCOMPAT_FRAME_GENERATION") == "2x");
+        SX_REQUIRE(find_cenv("BWCOMPAT_FRAME_GENERATOR") == "fsr");
+        SX_REQUIRE(find_cenv("BWCOMPAT_REFLEX") == "boost");
+        SX_REQUIRE(find_cenv("BWCOMPAT_ANISO_16") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_DRAW_SCALE") == "125%");
+        SX_REQUIRE(find_cenv("BWCOMPAT_CACHE_MAX_GB") == "20");
+        SX_REQUIRE(find_cenv("BWCOMPAT_DS_HAPTICS") == "on");
+        SX_REQUIRE(find_cenv("BWCOMPAT_USER_EXTRA") == "keep");
 
         const lilith::StageCommand cplay =
             lilith::BuildStageCommand(lilith::LaunchStage::kPlay, ccfg);
@@ -723,7 +723,7 @@ int main() {
                               "dsHaptics": true
                             },
                             "env": {
-                              "LARP_ANISO_16": "1"
+                              "BWCOMPAT_ANISO_16": "1"
                             },
                             "profiles": [
                               {"name": "My RTX Profile", "upscaler": "dlss"}

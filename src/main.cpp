@@ -2242,53 +2242,53 @@ int main(int argc, char** argv) {
                 if (settings_sub == SettingsSubTab::kDisplay) {
                     if (is_compat) {
                         const char* rs[] = {"Auto", "Translated", "Native"};
-                        seg_row("s_cr", "Compatibility Mode", "Auto, Translated (classic), or Native PC runtime (LARP_ENGINE).", rs, 3, edit_compat_renderer_idx, 330.0f);
-                        combo_row("##s_res", "Resolution", "Output window and backbuffer resolution (LARP_RESOLUTION).", kResLabels, 7, edit_res_idx, 250.0f);
-                        seg_row("s_disp", "Window Mode", "Borderless fullscreen or movable window (LARP_DISPLAY_MODE).", kDispLabels, 3, edit_disp_idx, 320.0f);
-                        seg_row("s_vsync", "VSync", "Explicit presentation vertical sync (LARP_VSYNC).", kVsyncLabels, 3, edit_vsync_idx, 240.0f);
-                        int_row("##s_fcap", "Frame Cap", "-1 leaves frame rate uncapped (LARP_FRAME_RATE).", edit_frame_cap, -1, 1000);
-                        seg_row("s_hdr", "HDR Mode", "SDR, HDR10, or RenoDX HDR grading (LARP_HDR).", kHdrLabels, 3, edit_hdr_idx, 340.0f);
-                        int_row("##s_hdrpw", "HDR Paper White (nits)", "0 uses default 150 nits; HUD and overlay brightness (LARP_HDR_PAPER_WHITE).", edit_hdr_pw, 0, 500);
-                        int_row("##s_hdrpk", "HDR Peak Brightness (nits)", "0 uses auto; display peak luminance in nits (LARP_HDR_PEAK_NITS).", edit_hdr_peak, 0, 4000);
-                        toggle_row("s_uw", "Ultrawide Support", "Enable built-in ultrawide aspect ratio patch (LARP_ULTRAWIDE).", edit_ultrawide);
+                        seg_row("s_cr", "Compatibility Mode", "Auto, Translated (classic), or Native PC runtime (BWCOMPAT_ENGINE).", rs, 3, edit_compat_renderer_idx, 330.0f);
+                        combo_row("##s_res", "Resolution", "Output window and backbuffer resolution (BWCOMPAT_RESOLUTION).", kResLabels, 7, edit_res_idx, 250.0f);
+                        seg_row("s_disp", "Window Mode", "Borderless fullscreen or movable window (BWCOMPAT_DISPLAY_MODE).", kDispLabels, 3, edit_disp_idx, 320.0f);
+                        seg_row("s_vsync", "VSync", "Explicit presentation vertical sync (BWCOMPAT_VSYNC).", kVsyncLabels, 3, edit_vsync_idx, 240.0f);
+                        int_row("##s_fcap", "Frame Cap", "-1 leaves frame rate uncapped (BWCOMPAT_FRAME_RATE).", edit_frame_cap, -1, 1000);
+                        seg_row("s_hdr", "HDR Mode", "SDR, HDR10, or RenoDX HDR grading (BWCOMPAT_HDR).", kHdrLabels, 3, edit_hdr_idx, 340.0f);
+                        int_row("##s_hdrpw", "HDR Paper White (nits)", "0 uses default 150 nits; HUD and overlay brightness (BWCOMPAT_HDR_PAPER_WHITE).", edit_hdr_pw, 0, 500);
+                        int_row("##s_hdrpk", "HDR Peak Brightness (nits)", "0 uses auto; display peak luminance in nits (BWCOMPAT_HDR_PEAK_NITS).", edit_hdr_peak, 0, 4000);
+                        toggle_row("s_uw", "Ultrawide Support", "Enable built-in ultrawide aspect ratio patch (BWCOMPAT_ULTRAWIDE).", edit_ultrawide);
                     } else {
                         const char* bs[] = {"D3D12", "Vulkan"};
                         seg_row("s_gpu", "Core GPU Backend", "Select D3D12 or Vulkan for Blackwall Core.", bs, 2, edit_gpu_idx, 230.0f);
                         int_row("##s_fcap", "Frame Cap", "-1 leaves frame rate uncapped (BLACKWALL_FCAP).", edit_frame_cap, -1, 1000);
                     }
                 } else if (settings_sub == SettingsSubTab::kUpscaling) {
-                    seg_row("s_up", "Upscaler", "Game Default (TAAU), DLSS, FSR, or XeSS (LARP_UPSCALER).", kUpLabels, 4, edit_up_idx, 400.0f);
-                    combo_row("##s_upm", "Upscaler Quality", "Internal render scale preset (LARP_UPSCALER_SCALE).", kUpModeLabels, 7, edit_up_mode_idx, 250.0f);
-                    combo_row("##s_sh", "Sharpening Strength", "Post-upscale sharpening amount (LARP_SHARPENING).", kSharpLabels, 12, edit_sharp_idx, 180.0f);
+                    seg_row("s_up", "Upscaler", "Game Default (TAAU), DLSS, FSR, or XeSS (BWCOMPAT_UPSCALER).", kUpLabels, 4, edit_up_idx, 400.0f);
+                    combo_row("##s_upm", "Upscaler Quality", "Internal render scale preset (BWCOMPAT_UPSCALER_SCALE).", kUpModeLabels, 7, edit_up_mode_idx, 250.0f);
+                    combo_row("##s_sh", "Sharpening Strength", "Post-upscale sharpening amount (BWCOMPAT_SHARPENING).", kSharpLabels, 12, edit_sharp_idx, 180.0f);
                     seg_row("s_shp", "DLSS Sharpener", "AMD RCAS (anti-ringing) or CAS (contrast adaptive).", kSharpenerLabels, 2, edit_sharpener_idx, 220.0f);
-                    seg_row("s_fg", "Frame Generation", "Generated frames multiplier: Off, 2x, 3x, or 4x (LARP_FRAME_GENERATION).", kFgLabels, 4, edit_fg_idx, 280.0f);
-                    seg_row("s_fgi", "Frame Generator", "Select DLSS, FSR, or XeSS frame generation (LARP_FRAME_GENERATOR).", kFgImplLabels, 4, edit_fg_impl_idx, 360.0f);
-                    seg_row("s_ref", "NVIDIA Reflex", "Low-latency mode: Auto, Off, On, or Boost (LARP_REFLEX).", kReflexLabels, 4, edit_reflex_idx, 310.0f);
-                    seg_row("s_rr", "Ray Reconstruction", "DLSS RT denoiser: Off, On, or Force On (LARP_RR).", kRrLabels, 3, edit_rr_idx, 290.0f);
-                    toggle_row("s_mrt", "Max Ray Tracing", "Raw reflection rays for Ray Reconstruction (LARP_RR_RAW_TITLE).", edit_max_rt);
+                    seg_row("s_fg", "Frame Generation", "Generated frames multiplier: Off, 2x, 3x, or 4x (BWCOMPAT_FRAME_GENERATION).", kFgLabels, 4, edit_fg_idx, 280.0f);
+                    seg_row("s_fgi", "Frame Generator", "Select DLSS, FSR, or XeSS frame generation (BWCOMPAT_FRAME_GENERATOR).", kFgImplLabels, 4, edit_fg_impl_idx, 360.0f);
+                    seg_row("s_ref", "NVIDIA Reflex", "Low-latency mode: Auto, Off, On, or Boost (BWCOMPAT_REFLEX).", kReflexLabels, 4, edit_reflex_idx, 310.0f);
+                    seg_row("s_rr", "Ray Reconstruction", "DLSS RT denoiser: Off, On, or Force On (BWCOMPAT_RR).", kRrLabels, 3, edit_rr_idx, 290.0f);
+                    toggle_row("s_mrt", "Max Ray Tracing", "Raw reflection rays for Ray Reconstruction (BWCOMPAT_RR_RAW_TITLE).", edit_max_rt);
                 } else if (settings_sub == SettingsSubTab::kQuality) {
-                    seg_row("s_tex", "Texture Detail", "Lower levels save VRAM on streamed textures (LARP_TEXTURE_DETAIL).", kTexLabels, 3, edit_tex_idx, 360.0f);
-                    toggle_row("s_aniso", "16x Anisotropic Filtering", "Force crisp 16x anisotropic texture filtering (LARP_ANISO_16).", edit_aniso);
-                    toggle_row("s_frefl", "Full-Detail Reflections", "Trace RT reflections at full grid detail (LARP_FULL_REFLECTIONS).", edit_full_refl);
-                    combo_row("##s_draw", "Draw Distance Scale", "Scale object, grass, and LOD distances (LARP_DRAW_SCALE).", kDrawLabels, 6, edit_draw_idx, 180.0f);
-                    combo_row("##s_crowd", "Crowd Density", "Ambient pedestrian spawn density (LARP_CROWD_DENSITY).", kDensLabels, 8, edit_crowd_idx, 180.0f);
-                    combo_row("##s_traf", "Traffic Density", "Road and parked vehicle spawn density (LARP_TRAFFIC_DENSITY).", kDensLabels, 8, edit_traffic_idx, 180.0f);
-                    seg_row("s_dof", "Depth of Field", "Off disables depth-of-field blur (LARP_DEPTH_OF_FIELD).", kTriLabels, 3, edit_dof_idx, 240.0f);
-                    seg_row("s_vig", "Vignette", "Off removes darkened screen corners (LARP_VIGNETTE).", kTriLabels, 3, edit_vig_idx, 240.0f);
-                    seg_row("s_haze", "Heat Haze", "Off skips heat shimmer distortion (LARP_HEAT_HAZE).", kTriLabels, 3, edit_haze_idx, 240.0f);
-                    combo_row("##s_yel", "Yellow Filter", "Strength of the warm tint (LARP_YELLOW_FILTER).", kYelLabels, 6, edit_yel_idx, 180.0f);
-                    seg_row("s_rain", "Rain Fix", "Override launcher rain rendering fix (LARP_RAIN_FIX).", kTriLabels, 3, edit_rain_idx, 240.0f);
-                    toggle_row("s_fp", "First-Person View", "Start in first-person camera mode (LARP_FIRST_PERSON).", edit_fp);
+                    seg_row("s_tex", "Texture Detail", "Lower levels save VRAM on streamed textures (BWCOMPAT_TEXTURE_DETAIL).", kTexLabels, 3, edit_tex_idx, 360.0f);
+                    toggle_row("s_aniso", "16x Anisotropic Filtering", "Force crisp 16x anisotropic texture filtering (BWCOMPAT_ANISO_16).", edit_aniso);
+                    toggle_row("s_frefl", "Full-Detail Reflections", "Trace RT reflections at full grid detail (BWCOMPAT_FULL_REFLECTIONS).", edit_full_refl);
+                    combo_row("##s_draw", "Draw Distance Scale", "Scale object, grass, and LOD distances (BWCOMPAT_DRAW_SCALE).", kDrawLabels, 6, edit_draw_idx, 180.0f);
+                    combo_row("##s_crowd", "Crowd Density", "Ambient pedestrian spawn density (BWCOMPAT_CROWD_DENSITY).", kDensLabels, 8, edit_crowd_idx, 180.0f);
+                    combo_row("##s_traf", "Traffic Density", "Road and parked vehicle spawn density (BWCOMPAT_TRAFFIC_DENSITY).", kDensLabels, 8, edit_traffic_idx, 180.0f);
+                    seg_row("s_dof", "Depth of Field", "Off disables depth-of-field blur (BWCOMPAT_DEPTH_OF_FIELD).", kTriLabels, 3, edit_dof_idx, 240.0f);
+                    seg_row("s_vig", "Vignette", "Off removes darkened screen corners (BWCOMPAT_VIGNETTE).", kTriLabels, 3, edit_vig_idx, 240.0f);
+                    seg_row("s_haze", "Heat Haze", "Off skips heat shimmer distortion (BWCOMPAT_HEAT_HAZE).", kTriLabels, 3, edit_haze_idx, 240.0f);
+                    combo_row("##s_yel", "Yellow Filter", "Strength of the warm tint (BWCOMPAT_YELLOW_FILTER).", kYelLabels, 6, edit_yel_idx, 180.0f);
+                    seg_row("s_rain", "Rain Fix", "Override launcher rain rendering fix (BWCOMPAT_RAIN_FIX).", kTriLabels, 3, edit_rain_idx, 240.0f);
+                    toggle_row("s_fp", "First-Person View", "Start in first-person camera mode (BWCOMPAT_FIRST_PERSON).", edit_fp);
                 } else if (settings_sub == SettingsSubTab::kPerfInput) {
                     int_row("##s_pw", "Pipeline Workers", "0 chooses an automatic thread count.", edit_pipeline_workers, 0, 128);
                     if (is_compat) {
-                        seg_row("s_async", "Async Compute", "Run compute work asynchronously where supported (LARP_ASYNC_COMPUTE).", kTriLabels, 3, edit_async_idx, 240.0f);
-                        toggle_row("s_lp", "Large Pages", "Request OS large pages for guest memory (LARP_LARGE_PAGES).", edit_large_pages);
-                        int_row("##s_cachegb", "Shader Cache Cap (GB)", "0 disables limit; caps combined shader/pipeline cache (LARP_CACHE_MAX_GB).", edit_cache_gb, 0, 200);
-                        seg_row("s_hp", "Audio Output", "Auto, Headphones, or Speakers spatial mode (LARP_AUDIO_HEADPHONES).", kHpLabels, 3, edit_hp_idx, 330.0f);
-                        seg_row("s_hap", "DualSense Haptics", "Toggle DualSense haptic feedback (LARP_DS_HAPTICS).", kTriLabels, 3, edit_haptics_idx, 240.0f);
-                        seg_row("s_trg", "Adaptive Triggers", "Toggle DualSense adaptive triggers (LARP_DS_TRIGGERS).", kTriLabels, 3, edit_triggers_idx, 240.0f);
-                        seg_row("s_tp", "DualSense Touchpad", "Toggle DualSense touchpad input (LARP_DS_TOUCHPAD).", kTriLabels, 3, edit_touchpad_idx, 240.0f);
+                        seg_row("s_async", "Async Compute", "Run compute work asynchronously where supported (BWCOMPAT_ASYNC_COMPUTE).", kTriLabels, 3, edit_async_idx, 240.0f);
+                        toggle_row("s_lp", "Large Pages", "Request OS large pages for guest memory (BWCOMPAT_LARGE_PAGES).", edit_large_pages);
+                        int_row("##s_cachegb", "Shader Cache Cap (GB)", "0 disables limit; caps combined shader/pipeline cache (BWCOMPAT_CACHE_MAX_GB).", edit_cache_gb, 0, 200);
+                        seg_row("s_hp", "Audio Output", "Auto, Headphones, or Speakers spatial mode (BWCOMPAT_AUDIO_HEADPHONES).", kHpLabels, 3, edit_hp_idx, 330.0f);
+                        seg_row("s_hap", "DualSense Haptics", "Toggle DualSense haptic feedback (BWCOMPAT_DS_HAPTICS).", kTriLabels, 3, edit_haptics_idx, 240.0f);
+                        seg_row("s_trg", "Adaptive Triggers", "Toggle DualSense adaptive triggers (BWCOMPAT_DS_TRIGGERS).", kTriLabels, 3, edit_triggers_idx, 240.0f);
+                        seg_row("s_tp", "DualSense Touchpad", "Toggle DualSense touchpad input (BWCOMPAT_DS_TOUCHPAD).", kTriLabels, 3, edit_touchpad_idx, 240.0f);
                     }
                 } else if (settings_sub == SettingsSubTab::kPaths) {
                     DrawSettingRowHeader("Profile & Data Folder",
