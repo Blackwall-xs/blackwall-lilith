@@ -2405,26 +2405,27 @@ int main(int argc, char** argv) {
             }
             ImGui::PopStyleVar(2);
             ImGui::PopStyleColor(4);
-            const char* right_hint = is_compat ? Tr("F1 opens the in-game overlay") : Tr("Isolated profile under profiles/blackwall");
+            const char* right_hint = is_compat ? Tr("F10 opens in-game settings, F9 toggles HUD") : Tr("Isolated profile under profiles/blackwall");
             const ImVec2 hsz = ImGui::CalcTextSize(right_hint);
             bg->AddText(ImVec2(w1.x - edge_x - hsz.x, w1.y - 28.0f * s), Col(kColTextMuted), right_hint);
             ImGui::PopFont();
         } else {
-            // Secondary Pages inside one sleek frosted dark-glass container.
-            const float pw = (std::min)(W - 76.0f * s, 1480.0f * s);
-            const float px = (W - pw) * 0.5f;
-            const float ph = (std::min)(body_h - 24.0f * s, 800.0f * s);
-            const float py = body_y + (body_h - ph) * 0.5f;
+            // Secondary Pages fill the full width and height between top navbar and docked bottom bar.
+            const float pw = W;
+            const float px = 0.0f;
+            const float ph = body_h;
+            const float py = body_y;
             const ImVec2 p0(w0.x + px, py);
             const ImVec2 p1(p0.x + pw, p0.y + ph);
 
-            bg->AddRectFilled(p0, p1, Col(0x0D0D12FFU, 0.88f), 22.0f * s);
-            bg->AddRect(p0, p1, Col(kColWhite, 0.13f), 22.0f * s, 0, 1.0f);
+            bg->AddRectFilled(p0, p1, Col(0x0A0A0FFFU, 0.86f));
+            bg->AddLine(p0, ImVec2(p1.x, p0.y), Col(kColWhite, 0.09f), 1.0f);
 
-            const float pad = 32.0f * s;
-            const float cw = pw - pad * 2.0f;
-            const float ch = ph - pad * 2.0f;
-            ImGui::SetCursorScreenPos(ImVec2(p0.x + pad, p0.y + pad));
+            const float pad_x = 40.0f * s;
+            const float pad_y = 22.0f * s;
+            const float cw = pw - pad_x * 2.0f;
+            const float ch = ph - pad_y * 2.0f;
+            ImGui::SetCursorScreenPos(ImVec2(p0.x + pad_x, p0.y + pad_y));
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
             ImGui::BeginChild("PageBody", ImVec2(cw, ch), ImGuiChildFlags_None);
@@ -2555,8 +2556,8 @@ int main(int argc, char** argv) {
                 }
 
                 // Main split: left scrollable rows, right live Inspector card.
-                const float right_w = 340.0f * s;
-                const float left_w = cw - right_w - 28.0f * s;
+                const float right_w = 368.0f * s;
+                const float left_w = cw - right_w - 32.0f * s;
                 const float avail_h = (std::max)(220.0f * s, ch - ImGui::GetCursorPosY() - 4.0f * s);
                 const ImVec2 cols_start = ImGui::GetCursorScreenPos();
 
@@ -2859,7 +2860,7 @@ int main(int argc, char** argv) {
                 ImGui::PopStyleColor();
 
                 // Right live Inspector panel (VRAM meter + hovered option details + View changes + Reset + Save).
-                ImGui::SetCursorScreenPos(ImVec2(cols_start.x + left_w + 28.0f * s, cols_start.y));
+                ImGui::SetCursorScreenPos(ImVec2(cols_start.x + left_w + 32.0f * s, cols_start.y));
                 ImGui::BeginGroup();
 
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141DFFU, 0.92f));

@@ -128,6 +128,12 @@ if(LILITH_BUILD_GUI)
 
     add_executable(lilith ${LILITH_SOURCES})
     set_target_properties(lilith PROPERTIES OUTPUT_NAME "lilith-launcher")
+    if(WIN32)
+        set_target_properties(lilith PROPERTIES WIN32_EXECUTABLE TRUE)
+        if(MSVC)
+            target_link_options(lilith PRIVATE /ENTRY:mainCRTStartup)
+        endif()
+    endif()
     target_link_libraries(lilith PRIVATE
         lilith_core
         lilith_imgui
