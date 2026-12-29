@@ -1,0 +1,1084 @@
+// Blackwall - experimental Xbox Series X|S (Scarlett / Gen9) title runner.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "lilith_compat_ini.hpp"
+#include "lilith_json.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <fstream>
+#include <map>
+#include <sstream>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <shlobj.h>
+#include <winhttp.h>
+#pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "shell32.lib")
+#endif
+
+namespace lilith {
+
+namespace {
+
+std::string Trim(std::string_view sv) {
+    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
+    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
+    return std::string(sv);
+}
+
+std::string ToLower(std::string_view sv) {
+    std::string out(sv);
+    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+bool EndsWithCaseInsensitive(std::string_view s, std::string_view suffix) {
+    if (s.size() < suffix.size()) return false;
+    return ToLower(s.substr(s.size() - suffix.size())) == ToLower(suffix);
+}
+
+std::string SanitizeProfileName(std::string_view name) {
+    std::string out;
+    for (char c : name) {
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == ' ') {
+            out.push_back(c);
+        }
+    }
+    return Trim(out);
+}
+
+std::pair<int, int> ParseResolution(std::string_view res) {
+    if (res == "1280x720") return {1280, 720};
+    if (res == "1280x800") return {1280, 800};
+    if (res == "1920x1080") return {1920, 1080};
+    if (res == "2560x1440") return {2560, 1440};
+    if (res == "3440x1440") return {3440, 1440};
+    if (res == "3840x2160") return {3840, 2160};
+    return {1920, 1080};
+}
+
+std::pair<double, double> UpscalerScaleRatio(std::string_view mode) {
+    if (mode == "ultra performance") return {1.0, 3.0};
+    if (mode == "performance") return {1.0, 2.0};
+    if (mode == "balanced") return {58.0, 100.0};
+    if (mode == "quality") return {2.0, 3.0};
+    if (mode == "ultra quality") return {77.0, 100.0};
+    if (mode == "native") return {1.0, 1.0};
+    return {2.0, 3.0};
+}
+
+std::vector<int> ParseSemver(std::string_view tag) {
+    if (!tag.empty() && (tag.front() == 'v' || tag.front() == 'V')) {
+        tag.remove_prefix(1);
+    }
+    std::vector<int> parts;
+    std::size_t pos = 0;
+    while (pos < tag.size() && parts.size() < 4) {
+        int val = 0;
+        bool any = false;
+        while (pos < tag.size() && std::isdigit(static_cast<unsigned char>(tag[pos]))) {
+            val = val * 10 + (tag[pos] - '0');
+            ++pos;
+            any = true;
+        }
+        if (!any) break;
+        parts.push_back(val);
+        if (pos < tag.size() && tag[pos] == '.') ++pos;
+        else break;
+    }
+    while (parts.size() < 3) parts.push_back(0);
+    return parts;
+}
+
+bool IsVersionNewer(std::string_view candidate, std::string_view current) {
+    const auto a = ParseSemver(candidate);
+    const auto b = ParseSemver(current);
+    for (std::size_t i = 0; i < 3; ++i) {
+        if (a[i] != b[i]) return a[i] > b[i];
+    }
+    return false;
+}
+
+std::string MakeTimestampSlug() {
+    const std::time_t now = std::time(nullptr);
+    std::tm tm_buf{};
+#if defined(_WIN32)
+    gmtime_s(&tm_buf, &now);
+#else
+    gmtime_r(&now, &tm_buf);
+#endif
+    char out[32];
+    std::snprintf(out, sizeof(out), "%04d%02d%02dT%02d%02d%02dZ",
+                  tm_buf.tm_year + 1900, tm_buf.tm_mon + 1, tm_buf.tm_mday,
+                  tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec);
+    return out;
+}
+
+}  // namespace
+
+std::vector<IniEntry> ReadIniFile(const std::filesystem::path& path) {
+    std::vector<IniEntry> out;
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs.is_open()) return out;
+    std::string line;
+    std::string section;
+    bool first = true;
+    while (std::getline(ifs, line)) {
+        if (first && line.size() >= 3 &&
+            static_cast<unsigned char>(line[0]) == 0xEF &&
+            static_cast<unsigned char>(line[1]) == 0xBB &&
+            static_cast<unsigned char>(line[2]) == 0xBF) {
+            line.erase(0, 3);
+        }
+        first = false;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::string t = Trim(line);
+        if (t.empty() || t[0] == ';' || t[0] == '#') continue;
+        if (t.front() == '[' && t.back() == ']') {
+            section = ToLower(Trim(std::string_view(t).substr(1, t.size() - 2)));
+            continue;
+        }
+        const std::size_t eq = t.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = Trim(std::string_view(t).substr(0, eq));
+        std::string val = t.substr(eq + 1);
+        const std::size_t semi = val.find(';');
+        if (semi != std::string::npos) val.resize(semi);
+        out.push_back({section, key, Trim(val)});
+    }
+    return out;
+}
+
+bool UpdateIniFileAtomic(
+    const std::filesystem::path& path,
+    const std::vector<IniEntry>& updates,
+    std::string& error_out) {
+    std::vector<std::string> lines;
+    std::ifstream ifs(path, std::ios::binary);
+    if (ifs.is_open()) {
+        std::string line;
+        bool first = true;
+        while (std::getline(ifs, line)) {
+            if (first && line.size() >= 3 &&
+                static_cast<unsigned char>(line[0]) == 0xEF &&
+                static_cast<unsigned char>(line[1]) == 0xBB &&
+                static_cast<unsigned char>(line[2]) == 0xBF) {
+                line.erase(0, 3);
+            }
+            first = false;
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            lines.push_back(std::move(line));
+        }
+    }
+
+    std::vector<bool> applied(updates.size(), false);
+    std::string cur_section;
+    for (std::string& line : lines) {
+        const std::string t = Trim(line);
+        if (t.empty() || t[0] == ';' || t[0] == '#') continue;
+        if (t.front() == '[' && t.back() == ']') {
+            cur_section = ToLower(Trim(std::string_view(t).substr(1, t.size() - 2)));
+            continue;
+        }
+        const std::size_t eq = t.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key_low = ToLower(Trim(std::string_view(t).substr(0, eq)));
+        for (std::size_t i = 0; i < updates.size(); ++i) {
+            if (applied[i]) continue;
+            if (ToLower(updates[i].section) == cur_section && ToLower(updates[i].key) == key_low) {
+                if (updates[i].value.empty()) {
+                    line = "; " + updates[i].key + " = default";
+                } else {
+                    line = updates[i].key + " = " + updates[i].value;
+                }
+                applied[i] = true;
+            }
+        }
+    }
+
+    // Append missing keys grouped by section.
+    std::map<std::string, std::vector<std::size_t>> missing_by_sec;
+    for (std::size_t i = 0; i < updates.size(); ++i) {
+        if (!applied[i] && !updates[i].value.empty()) {
+            missing_by_sec[ToLower(updates[i].section)].push_back(i);
+        }
+    }
+    for (const auto& [sec, idxs] : missing_by_sec) {
+        if (!sec.empty()) {
+            std::size_t insert_at = lines.size();
+            bool found_sec = false;
+            for (std::size_t li = 0; li < lines.size(); ++li) {
+                const std::string t = Trim(lines[li]);
+                if (t.size() >= 2 && t.front() == '[' && t.back() == ']') {
+                    const std::string name = ToLower(Trim(std::string_view(t).substr(1, t.size() - 2)));
+                    if (found_sec) {
+                        insert_at = li;
+                        break;
+                    }
+                    if (name == sec) {
+                        found_sec = true;
+                        insert_at = lines.size();
+                    }
+                }
+            }
+            if (!found_sec) {
+                if (!lines.empty() && !lines.back().empty()) lines.push_back("");
+                lines.push_back("[" + sec + "]");
+                for (std::size_t i : idxs) {
+                    lines.push_back(updates[i].key + " = " + updates[i].value);
+                }
+            } else {
+                std::vector<std::string> to_add;
+                for (std::size_t i : idxs) {
+                    to_add.push_back(updates[i].key + " = " + updates[i].value);
+                }
+                lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(insert_at), to_add.begin(), to_add.end());
+            }
+        } else {
+            for (std::size_t i : idxs) {
+                lines.push_back(updates[i].key + " = " + updates[i].value);
+            }
+        }
+    }
+
+    std::ostringstream oss;
+    for (const std::string& l : lines) oss << l << "\n";
+    return AtomicWriteFile(path, oss.str(), error_out);
+}
+
+const std::vector<std::pair<std::string, std::string>>& GetProDetailOverrides() {
+    static const std::vector<std::pair<std::string, std::string>> kPro = {
+        {"bvh_quality", "ultra"},
+        {"rt_directional_shadows", "low"},
+        {"rt_lod_light_shadows", "on"},
+        {"rt_dynamic_shadows", "on"},
+        {"global_illumination_quality", "high"},
+        {"reflection_quality", "high"},
+        {"mirror_quality", "high"},
+        {"directional_shadow_quality", "high"},
+        {"local_shadow_quality", "high"},
+        {"shadow_soft_shadows", "high"},
+        {"directional_screen_space_shadow_quality", "2"},
+        {"lighting_quality", "high"},
+        {"particle_quality", "high"},
+        {"subsurface_scatter_quality", "high"},
+        {"tessellation", "high"},
+        {"texture_quality", "high"},
+        {"volumetrics_quality", "medium"},
+        {"water_quality", "high"},
+        {"async_compute_enabled", "on"},
+        {"damage_models_enabled", "on"},
+        {"decal_quality", "high"},
+        {"deepsurface_quality", "high"},
+        {"fur_display_quality", "high"},
+        {"hair_gpu_memory_budget", "high"},
+        {"hair_simulation_quality", "high"},
+        {"texture_streaming_quality", "medium"},
+        {"ped_max_texture_quality", "high"},
+        {"ped_prop_max_texture_quality", "high"},
+        {"pom_quality", "high"},
+        {"shadow_alpha_shadow_quality", "high"},
+        {"shadow_alpha_tinted_shadows", "on"},
+        {"shadow_grass_shadows", "high"},
+        {"shadow_long_shadows", "on"},
+        {"shadow_particle_shadows", "on"},
+        {"tree_tessellation_enabled", "off"},
+        {"vehicle_max_texture_quality", "ultra"},
+        {"vehicle_hd_count", "2"},
+        {"volumetrics_lighting_quality", "medium"},
+        {"water_lighting_quality", "high"},
+        {"water_simulation_quality", "high"},
+        {"water_surface_wave_sim_quality", "high"},
+        {"weapon_max_texture_quality", "medium"},
+        {"map_msaa", "on"},
+        {"vrs_enabled", "on"},
+        {"timecycle_quality", "medium"},
+    };
+    return kPro;
+}
+
+bool SyncCompatSettingsIni(
+    const std::filesystem::path& compat_data_dir,
+    const LauncherConfig& cfg,
+    std::string& error_out) {
+    if (compat_data_dir.empty()) {
+        error_out = "Compatibility data directory is empty.";
+        return false;
+    }
+    const std::filesystem::path ini_path = compat_data_dir / "settings.ini";
+    std::vector<IniEntry> up;
+    auto put_pic = [&](const char* k, const std::string& v) {
+        up.push_back({"picture", k, v});
+    };
+
+    put_pic("display_mode", cfg.compat_display_mode == "auto" ? "" : cfg.compat_display_mode);
+    put_pic("hdr", cfg.compat_hdr == "off" ? "off" : cfg.compat_hdr);
+    if (cfg.compat_hdr_peak_nits >= 400) put_pic("hdr_peak_brightness", std::to_string(cfg.compat_hdr_peak_nits));
+    if (cfg.compat_hdr_black_level >= 0) put_pic("hdr_black_level", std::to_string(cfg.compat_hdr_black_level));
+    if (cfg.compat_hdr_brightness >= 0) put_pic("hdr_brightness", std::to_string(cfg.compat_hdr_brightness));
+    if (cfg.compat_hdr_paper_white >= 80) put_pic("hdr_paper_white", std::to_string(cfg.compat_hdr_paper_white));
+    if (cfg.frame_cap >= 20) put_pic("frame_rate", std::to_string(cfg.frame_cap));
+    put_pic("upscaler", cfg.compat_upscaler);
+    put_pic("upscaler_mode", cfg.compat_upscaler_mode == "auto" ? "" : cfg.compat_upscaler_mode);
+    put_pic("upscaler_sharpening", cfg.compat_sharpening == "auto" ? "" : cfg.compat_sharpening);
+    put_pic("upscaler_sharpener", cfg.compat_sharpener);
+    put_pic("ray_reconstruction", cfg.compat_ray_reconstruction);
+    put_pic("beer_rr", cfg.compat_max_rt ? "on" : "off");
+    put_pic("neural_rendering", cfg.compat_neural_rendering);
+    put_pic("neural_rendering_scale", cfg.compat_nr_scale);
+    put_pic("nr_intensity", cfg.compat_nr_intensity);
+    put_pic("nr_structure", cfg.compat_nr_structure);
+    put_pic("nr_tone", cfg.compat_nr_tone);
+    put_pic("nr_skin", cfg.compat_nr_skin);
+    put_pic("rr_mode", cfg.compat_rr_mode == "auto" ? "" : cfg.compat_rr_mode);
+    put_pic("rr_preset", cfg.compat_rr_preset == "default" ? "" : cfg.compat_rr_preset);
+    put_pic("exposure", cfg.compat_exposure == "0.0" ? "" : cfg.compat_exposure);
+    put_pic("frame_generation", cfg.compat_frame_generation);
+    if (cfg.compat_frame_generator != "auto") put_pic("frame_generator", cfg.compat_frame_generator);
+    if (cfg.compat_reflex != "auto") put_pic("reflex", cfg.compat_reflex);
+    put_pic("frame_warp", cfg.compat_frame_warp ? "on" : "off");
+    if (!cfg.compat_frame_warp_reach.empty()) put_pic("frame_warp_reach", cfg.compat_frame_warp_reach);
+    put_pic("texture_detail", cfg.compat_texture_detail);
+    put_pic("full_reflections", cfg.compat_full_reflections ? "on" : "off");
+    put_pic("depth_of_field", cfg.compat_depth_of_field == "auto" ? "" : cfg.compat_depth_of_field);
+    put_pic("vignette", cfg.compat_vignette == "auto" ? "" : cfg.compat_vignette);
+    put_pic("aim_vignette", cfg.compat_aim_vignette == "auto" ? "" : cfg.compat_aim_vignette);
+    put_pic("dark_edges", cfg.compat_dark_edges == "auto" ? "" : cfg.compat_dark_edges);
+    put_pic("heat_haze", cfg.compat_heat_haze == "auto" ? "" : cfg.compat_heat_haze);
+    put_pic("yellow_filter", cfg.compat_yellow_filter == "auto" ? "" : cfg.compat_yellow_filter);
+    put_pic("draw_scale", cfg.compat_draw_scale == "auto" ? "" : cfg.compat_draw_scale);
+    put_pic("crowd_density", cfg.compat_crowd_density == "auto" ? "" : cfg.compat_crowd_density);
+    put_pic("traffic_density", cfg.compat_traffic_density == "auto" ? "" : cfg.compat_traffic_density);
+    put_pic("first_person", cfg.compat_first_person ? "on" : "off");
+    put_pic("first_person_fov", cfg.compat_first_person_fov >= 70 ? std::to_string(cfg.compat_first_person_fov) : "");
+    put_pic("scaling_mode", cfg.compat_scaling_mode == "auto" ? "" : cfg.compat_scaling_mode);
+    put_pic("taa", cfg.compat_taa == "auto" ? "" : cfg.compat_taa);
+    put_pic("motion_blur", cfg.compat_motion_blur == "auto" ? "" : cfg.compat_motion_blur);
+    put_pic("motion_blur_limit", cfg.compat_motion_blur_limit == "auto" ? "" : cfg.compat_motion_blur_limit);
+    put_pic("motion_blur_scale", cfg.compat_motion_blur_scale == "auto" ? "" : cfg.compat_motion_blur_scale);
+    put_pic("gamma", cfg.compat_gamma >= 0 ? std::to_string(cfg.compat_gamma) : "");
+    put_pic("sync_interval", cfg.compat_sync_interval > 0 ? std::to_string(cfg.compat_sync_interval) : "");
+    put_pic("rain_fix", cfg.compat_rain_fix == "auto" ? "" : cfg.compat_rain_fix);
+    put_pic("panel_scale", cfg.compat_panel_scale == "auto" ? "" : cfg.compat_panel_scale);
+    put_pic("panel_opacity", cfg.compat_panel_opacity == "auto" ? "" : cfg.compat_panel_opacity);
+    put_pic("perf_alerts", cfg.compat_perf_alerts);
+
+    if (cfg.compat_tree_tessellation != "auto") {
+        up.push_back({"untested", "tree_tessellation_enabled", cfg.compat_tree_tessellation});
+    }
+    for (const auto& [k, v] : cfg.compat_engine_overrides) {
+        up.push_back({"untested", k, v});
+    }
+
+    return UpdateIniFileAtomic(ini_path, up, error_out);
+}
+
+bool PullCompatSettingsIni(
+    const std::filesystem::path& compat_data_dir,
+    LauncherConfig& cfg) {
+    const std::filesystem::path ini_path = compat_data_dir / "settings.ini";
+    const auto entries = ReadIniFile(ini_path);
+    if (entries.empty()) return false;
+    bool changed = false;
+    auto set_str = [&](std::string& dst, const std::string& val) {
+        if (!val.empty() && dst != val) { dst = val; changed = true; }
+    };
+    for (const auto& e : entries) {
+        const std::string k = ToLower(e.key);
+        const std::string v = ToLower(e.value);
+        if (k == "hdr_black_level") {
+            const int iv = std::clamp(std::atoi(v.c_str()), 0, 100);
+            if (cfg.compat_hdr_black_level != iv) { cfg.compat_hdr_black_level = iv; changed = true; }
+        } else if (k == "hdr_brightness") {
+            const int iv = std::clamp(std::atoi(v.c_str()), 0, 100);
+            if (cfg.compat_hdr_brightness != iv) { cfg.compat_hdr_brightness = iv; changed = true; }
+        } else if (k == "gamma") {
+            const int iv = std::clamp(std::atoi(v.c_str()), 0, 30);
+            if (cfg.compat_gamma != iv) { cfg.compat_gamma = iv; changed = true; }
+        } else if (k == "perf_alerts" && (v == "auto" || v == "always" || v == "off")) {
+            set_str(cfg.compat_perf_alerts, v);
+        } else if (k == "panel_scale") {
+            set_str(cfg.compat_panel_scale, v);
+        } else if (k == "panel_opacity") {
+            set_str(cfg.compat_panel_opacity, v);
+        }
+    }
+    return changed;
+}
+
+CompatBindingsConfig LoadCompatBindings(const std::filesystem::path& bindings_path) {
+    CompatBindingsConfig b;
+    const auto entries = ReadIniFile(bindings_path);
+    auto as_bool = [](const std::string& v) {
+        const std::string l = ToLower(v);
+        return l == "1" || l == "true" || l == "on" || l == "yes";
+    };
+    for (const auto& e : entries) {
+        const std::string k = ToLower(e.key);
+        if (k == "enabled") b.enabled = as_bool(e.value);
+        else if (k == "nativeaim") b.native_aim = as_bool(e.value);
+        else if (k == "aimsensitivity") b.aim_sensitivity = e.value;
+        else if (k == "sensitivity") b.wheel_sensitivity = e.value;
+        else if (k == "inverty") b.invert_y = as_bool(e.value);
+        else if (k == "menumouse") b.menu_mouse = as_bool(e.value);
+        else if (k == "wheelweaponswitch") b.wheel_weapon_switch = as_bool(e.value);
+        else if (k == "prompts") b.prompts = ToLower(e.value);
+        else if (k == "nativeactions") b.native_actions = as_bool(e.value);
+        else if (k == "autopadlayout") b.auto_pad_layout = as_bool(e.value);
+        else if (k == "keyboarddriving") b.keyboard_driving = as_bool(e.value);
+        else if (k == "vehicleautocenter") b.vehicle_auto_center = ToLower(e.value);
+        else if (k == "gasrisems") b.gas_rise_ms = std::clamp(std::atoi(e.value.c_str()), 0, 2000);
+        else if (k == "sprintmode") b.sprint_mode = ToLower(e.value);
+        else if (k == "aircraftbumperyaw") b.aircraft_bumper_yaw = as_bool(e.value);
+        else if (k == "aircrafttenkeyless") b.aircraft_tenkeyless = as_bool(e.value);
+    }
+    return b;
+}
+
+bool SaveCompatBindings(
+    const std::filesystem::path& bindings_path,
+    const CompatBindingsConfig& b,
+    std::string& error_out) {
+    std::vector<IniEntry> up = {
+        {"", "Enabled", b.enabled ? "1" : "0"},
+        {"", "NativeAim", b.native_aim ? "1" : "0"},
+        {"", "AimSensitivity", b.aim_sensitivity},
+        {"", "Sensitivity", b.wheel_sensitivity},
+        {"", "InvertY", b.invert_y ? "1" : "0"},
+        {"", "MenuMouse", b.menu_mouse ? "1" : "0"},
+        {"", "WheelWeaponSwitch", b.wheel_weapon_switch ? "1" : "0"},
+        {"", "Prompts", b.prompts},
+        {"", "NativeActions", b.native_actions ? "1" : "0"},
+        {"", "AutoPadLayout", b.auto_pad_layout ? "1" : "0"},
+        {"", "KeyboardDriving", b.keyboard_driving ? "1" : "0"},
+        {"", "VehicleAutoCenter", b.vehicle_auto_center},
+        {"", "GasRiseMs", std::to_string(b.gas_rise_ms)},
+        {"", "SprintMode", b.sprint_mode},
+        {"", "AircraftBumperYaw", b.aircraft_bumper_yaw ? "1" : "0"},
+        {"", "AircraftTenkeyless", b.aircraft_tenkeyless ? "1" : "0"},
+    };
+    return UpdateIniFileAtomic(bindings_path, up, error_out);
+}
+
+std::filesystem::path ProfilesDir(const std::filesystem::path& data_root) {
+    return (data_root.empty() ? DefaultLauncherDataDir() : data_root) / "profiles" / "lilith-profiles";
+}
+
+std::vector<std::string> ListNamedProfiles(const std::filesystem::path& data_root) {
+    std::vector<std::string> out = {"Default"};
+    std::error_code ec;
+    const std::filesystem::path dir = ProfilesDir(data_root);
+    if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) return out;
+    std::vector<std::string> extras;
+    for (const auto& ent : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) break;
+        if (!ent.is_regular_file(ec)) continue;
+        if (ToLower(ent.path().extension().string()) != ".json") continue;
+        const std::string stem = ent.path().stem().string();
+        if (!stem.empty() && ToLower(stem) != "default") {
+            extras.push_back(stem);
+        }
+    }
+    std::sort(extras.begin(), extras.end());
+    out.insert(out.end(), extras.begin(), extras.end());
+    return out;
+}
+
+bool SaveNamedProfile(
+    const std::filesystem::path& data_root,
+    std::string_view name,
+    const LauncherConfig& cfg,
+    std::string& error_out) {
+    const std::string clean = SanitizeProfileName(name);
+    if (clean.empty() || clean.size() > 40) {
+        error_out = "Use a profile name of 1 to 40 alphanumeric characters.";
+        return false;
+    }
+    LauncherConfig copy = cfg;
+    copy.active_profile = clean;
+    const std::filesystem::path p = ProfilesDir(data_root) / (clean + ".json");
+    return AtomicWriteFile(p, SerializeConfig(copy), error_out);
+}
+
+bool LoadNamedProfile(
+    const std::filesystem::path& data_root,
+    std::string_view name,
+    LauncherConfig& cfg_out,
+    std::string& error_out) {
+    const std::string clean = SanitizeProfileName(name);
+    if (clean.empty()) {
+        error_out = "Profile name is empty.";
+        return false;
+    }
+    const std::filesystem::path p = ProfilesDir(data_root) / (clean + ".json");
+    std::error_code ec;
+    if (!std::filesystem::exists(p, ec)) {
+        error_out = "Profile not found: " + clean;
+        return false;
+    }
+    std::ifstream ifs(p, std::ios::binary);
+    if (!ifs.is_open()) {
+        error_out = "Cannot open profile file.";
+        return false;
+    }
+    const std::string text((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    const ConfigLoadResult lr = LoadConfigFromString(text);
+    if (!lr.ok) {
+        error_out = lr.error;
+        return false;
+    }
+    cfg_out = lr.config;
+    cfg_out.active_profile = clean;
+    return true;
+}
+
+bool DeleteNamedProfile(
+    const std::filesystem::path& data_root,
+    std::string_view name,
+    std::string& error_out) {
+    const std::string clean = SanitizeProfileName(name);
+    if (clean.empty() || ToLower(clean) == "default") {
+        error_out = "The Default profile cannot be deleted.";
+        return false;
+    }
+    const std::filesystem::path p = ProfilesDir(data_root) / (clean + ".json");
+    std::error_code ec;
+    if (!std::filesystem::remove(p, ec) || ec) {
+        error_out = "Could not delete profile: " + clean;
+        return false;
+    }
+    return true;
+}
+
+bool RenameNamedProfile(
+    const std::filesystem::path& data_root,
+    std::string_view old_name,
+    std::string_view new_name,
+    std::string& error_out) {
+    const std::string old_c = SanitizeProfileName(old_name);
+    const std::string new_c = SanitizeProfileName(new_name);
+    if (old_c.empty() || ToLower(old_c) == "default" || new_c.empty() || ToLower(new_c) == "default") {
+        error_out = "Invalid profile name.";
+        return false;
+    }
+    LauncherConfig loaded;
+    if (!LoadNamedProfile(data_root, old_c, loaded, error_out)) return false;
+    if (!SaveNamedProfile(data_root, new_c, loaded, error_out)) return false;
+    std::string del_err;
+    DeleteNamedProfile(data_root, old_c, del_err);
+    return true;
+}
+
+VramBreakdown EstimateCompatVramBreakdown(
+    const LauncherConfig& cfg,
+    double total_vram_gb,
+    bool is_amd_gpu) {
+    VramBreakdown b;
+    b.total_vram_gb = total_vram_gb;
+    if (total_vram_gb > 0.5) {
+        const double total_mib = total_vram_gb * 1024.0;
+        const double reserve_mib = std::clamp(total_mib * 0.12, 960.0, 1600.0);
+        b.budget_gb = (std::max)(1.0, (total_mib - reserve_mib) / 1024.0);
+    }
+
+    const bool high_tier = (total_vram_gb <= 0.5 || total_vram_gb >= 10.0);
+    const int ti = high_tier ? 1 : 0;
+
+    // Base console memory footprint (MiB), matching measured tiers.
+    const double base_s[2] = {5650.0, 6150.0};
+    const double base_x[2] = {6100.0, 7200.0};
+    const bool is_s = (cfg.compat_console == "series-s");
+    double console_mib = is_s ? base_s[ti] : base_x[ti];
+    b.segments.push_back({"console", is_s ? "Series S Base" : "Series X Base", console_mib / 1024.0});
+
+    if (!is_s && cfg.compat_max_rt && cfg.compat_ray_reconstruction != "off") {
+        const double pro_mib = high_tier ? 1100.0 : 950.0;
+        b.segments.push_back({"pro", "Max RT / High Detail", pro_mib / 1024.0});
+    }
+    if (is_amd_gpu) {
+        const double amd_mib = high_tier ? 120.0 : 260.0;
+        b.segments.push_back({"amd", "Driver Overhead", amd_mib / 1024.0});
+    }
+
+    // Resolution scaling delta.
+    const auto [ow, oh] = ParseResolution(cfg.compat_resolution);
+    const double out_px = static_cast<double>(ow) * static_cast<double>(oh);
+    const double out_delta = std::clamp((out_px / 2073600.0 - 1.0) * 105.0 * 4.0, -120.0, 2000.0);
+    const auto [sr_num, sr_den] = UpscalerScaleRatio(
+        cfg.compat_upscaler == "off" ? "quality" : cfg.compat_upscaler_mode);
+    const double int_px = out_px * (sr_num / sr_den) * (sr_num / sr_den);
+    const double int_delta = std::clamp((int_px / 921600.0 - 1.0) * 260.0 * 2.0, -180.0, 3000.0);
+    const double res_mib = out_delta + int_delta;
+    if (std::fabs(res_mib) > 20.0) {
+        b.segments.push_back({"resolution", "Render Resolution", res_mib / 1024.0});
+    }
+
+    // Texture drop saving.
+    if (cfg.compat_texture_detail == "1 level down") {
+        const double drop = high_tier ? -320.0 : -150.0;
+        b.segments.push_back({"textures", "Texture Drop (1)", drop / 1024.0});
+    } else if (cfg.compat_texture_detail == "2 levels down") {
+        const double drop = high_tier ? -560.0 : -250.0;
+        b.segments.push_back({"textures", "Texture Drop (2)", drop / 1024.0});
+    }
+
+    // Ray Reconstruction, Frame Gen, Neural Rendering, Frame Warp.
+    if (cfg.compat_ray_reconstruction != "off") {
+        double rr = high_tier ? 490.0 : 310.0;
+        if (cfg.compat_dlss_int8 != "off") rr -= 30.0;
+        b.segments.push_back({"rr", "Ray Reconstruction", rr / 1024.0});
+    }
+    if (cfg.compat_frame_generation != "off") {
+        double fg = 290.0;
+        if (cfg.compat_frame_generation == "3x") fg = 340.0;
+        else if (cfg.compat_frame_generation == "4x") fg = 390.0;
+        if (cfg.compat_frame_generator == "fsr" || cfg.compat_frame_generator == "xess") fg += 45.0;
+        b.segments.push_back({"fg", "Frame Generation", fg / 1024.0});
+    }
+    if (cfg.compat_neural_rendering != "off") {
+        double sc = 1.0;
+        if (cfg.compat_nr_scale == "75%") sc = 0.75;
+        else if (cfg.compat_nr_scale == "50%") sc = 0.5;
+        else if (cfg.compat_nr_scale == "25%") sc = 0.25;
+        const double nr = 260.0 + 160.0 * sc * sc * (out_px / 2073600.0);
+        b.segments.push_back({"nr", "Neural Rendering", nr / 1024.0});
+    }
+    if (cfg.compat_frame_warp) {
+        const double fw = (cfg.compat_frame_generation != "off") ? 90.0 : 310.0;
+        b.segments.push_back({"warp", "Frame Warp", fw / 1024.0});
+    }
+    if (cfg.compat_full_reflections) {
+        b.segments.push_back({"refl", "Full Reflections", 0.35});
+    }
+    if (cfg.compat_kept_mips_mb > 0) {
+        b.segments.push_back({"kept", "Kept Mips Cache", static_cast<double>(cfg.compat_kept_mips_mb) / 1024.0});
+    }
+
+    double sum = 0.0;
+    for (const auto& seg : b.segments) sum += seg.gb;
+    b.estimated_gb = std::clamp(sum, 3.0, 28.0);
+
+    // Ordered trim actions (lowest visual loss first).
+    if (cfg.compat_neural_rendering != "off") b.trim_actions.push_back({"neural_rendering", "off"});
+    if (cfg.compat_frame_warp) b.trim_actions.push_back({"frame_warp", "off"});
+    if (cfg.compat_max_rt) b.trim_actions.push_back({"max_rt", "off"});
+    if (cfg.compat_ray_reconstruction != "off") b.trim_actions.push_back({"ray_reconstruction", "off"});
+    if (cfg.compat_full_reflections) b.trim_actions.push_back({"full_reflections", "off"});
+    if (cfg.compat_frame_generation != "off") b.trim_actions.push_back({"frame_generation", "off"});
+    if (cfg.compat_texture_detail == "full") b.trim_actions.push_back({"texture_detail", "1 level down"});
+    else if (cfg.compat_texture_detail == "1 level down") b.trim_actions.push_back({"texture_detail", "2 levels down"});
+    if (cfg.compat_console == "series-x") b.trim_actions.push_back({"console", "series-s"});
+
+    if (b.budget_gb <= 0.5) {
+        b.verdict = "unknown";
+    } else if (b.estimated_gb > b.budget_gb + 0.15) {
+        b.verdict = "over";
+        b.reasons.push_back("Estimated peak VRAM exceeds your adapter budget.");
+    } else if (b.estimated_gb > b.budget_gb - 0.38) {
+        b.verdict = "tight";
+        b.reasons.push_back("Close to VRAM limit; heavy scenes may swap textures.");
+    } else {
+        b.verdict = "fits";
+    }
+    return b;
+}
+
+bool ApplyVramTrim(LauncherConfig& cfg, double total_vram_gb, bool is_amd_gpu) {
+    bool changed = false;
+    for (int step = 0; step < 8; ++step) {
+        const auto br = EstimateCompatVramBreakdown(cfg, total_vram_gb, is_amd_gpu);
+        if (br.verdict != "over" || br.trim_actions.empty()) break;
+        const auto& a = br.trim_actions.front();
+        if (a.key == "neural_rendering") cfg.compat_neural_rendering = "off";
+        else if (a.key == "frame_warp") cfg.compat_frame_warp = false;
+        else if (a.key == "max_rt") cfg.compat_max_rt = false;
+        else if (a.key == "ray_reconstruction") cfg.compat_ray_reconstruction = "off";
+        else if (a.key == "full_reflections") cfg.compat_full_reflections = false;
+        else if (a.key == "frame_generation") cfg.compat_frame_generation = "off";
+        else if (a.key == "texture_detail") cfg.compat_texture_detail = a.value;
+        else if (a.key == "console") cfg.compat_console = "series-s";
+        else break;
+        changed = true;
+    }
+    return changed;
+}
+
+std::vector<ModEntry> ListCompatMods(const std::filesystem::path& mods_dir) {
+    std::vector<ModEntry> out;
+    std::error_code ec;
+    if (mods_dir.empty() || !std::filesystem::exists(mods_dir, ec) || !std::filesystem::is_directory(mods_dir, ec)) {
+        return out;
+    }
+    for (const auto& ent : std::filesystem::directory_iterator(mods_dir, ec)) {
+        if (ec) break;
+        const std::string fname = ent.path().filename().string();
+        if (fname.empty() || fname[0] == '.' || ToLower(fname) == "all-off.txt") continue;
+        const bool is_dir = ent.is_directory(ec);
+        const bool disabled = EndsWithCaseInsensitive(fname, ".disabled");
+        std::string disp = disabled ? fname.substr(0, fname.size() - 9) : fname;
+        std::uint64_t bytes = 0;
+        if (!is_dir) {
+            std::error_code sec;
+            bytes = static_cast<std::uint64_t>(ent.file_size(sec));
+        }
+        out.push_back({std::move(disp), fname, ent.path(), is_dir, !disabled, bytes});
+    }
+    std::sort(out.begin(), out.end(), [](const ModEntry& a, const ModEntry& b) {
+        if (a.is_dir != b.is_dir) return a.is_dir > b.is_dir;
+        return ToLower(a.name) < ToLower(b.name);
+    });
+    return out;
+}
+
+bool ToggleCompatMod(const ModEntry& mod, bool enable, std::string& error_out) {
+    if (mod.enabled == enable) return true;
+    const std::string cur = mod.full_path.filename().string();
+    std::string target_name;
+    if (enable) {
+        target_name = EndsWithCaseInsensitive(cur, ".disabled") ? cur.substr(0, cur.size() - 9) : cur;
+    } else {
+        target_name = EndsWithCaseInsensitive(cur, ".disabled") ? cur : (cur + ".disabled");
+    }
+    const std::filesystem::path dst = mod.full_path.parent_path() / target_name;
+    std::error_code ec;
+    std::filesystem::rename(mod.full_path, dst, ec);
+    if (ec) {
+        error_out = "Could not toggle mod: " + ec.message();
+        return false;
+    }
+    return true;
+}
+
+bool DeleteCompatMod(const ModEntry& mod, std::string& error_out) {
+    std::error_code ec;
+    std::filesystem::remove_all(mod.full_path, ec);
+    if (ec) {
+        error_out = "Could not delete mod: " + ec.message();
+        return false;
+    }
+    return true;
+}
+
+bool AreAllModsDisabledByMarker(const std::filesystem::path& mods_dir) {
+    std::error_code ec;
+    return !mods_dir.empty() && std::filesystem::exists(mods_dir / "all-off.txt", ec);
+}
+
+bool SetAllModsDisabledMarker(const std::filesystem::path& mods_dir, bool disabled, std::string& error_out) {
+    if (mods_dir.empty()) {
+        error_out = "Mods directory is empty.";
+        return false;
+    }
+    const std::filesystem::path marker = mods_dir / "all-off.txt";
+    std::error_code ec;
+    if (disabled) {
+        return AtomicWriteFile(marker, "disabled by Lilith launcher\n", error_out);
+    }
+    std::filesystem::remove(marker, ec);
+    if (ec) {
+        error_out = ec.message();
+        return false;
+    }
+    return true;
+}
+
+std::vector<SaveBackupEntry> ListSaveBackups(const std::filesystem::path& backups_dir) {
+    std::vector<SaveBackupEntry> out;
+    std::error_code ec;
+    if (backups_dir.empty() || !std::filesystem::exists(backups_dir, ec) || !std::filesystem::is_directory(backups_dir, ec)) {
+        return out;
+    }
+    for (const auto& ent : std::filesystem::directory_iterator(backups_dir, ec)) {
+        if (ec) break;
+        if (!ent.is_directory(ec)) continue;
+        const CacheStats st = MeasureDirectoryStats(ent.path(), 5000);
+        out.push_back({ent.path().filename().string(), ent.path(), st.file_count, st.total_bytes});
+    }
+    std::sort(out.begin(), out.end(), [](const SaveBackupEntry& a, const SaveBackupEntry& b) {
+        return a.id > b.id;
+    });
+    return out;
+}
+
+bool RestoreSaveBackup(
+    const std::filesystem::path& backup_dir,
+    const std::filesystem::path& saves_dir,
+    const std::filesystem::path& backups_dir,
+    std::filesystem::path& safety_backup_out,
+    std::string& error_out) {
+    std::error_code ec;
+    if (!std::filesystem::exists(backup_dir, ec) || !std::filesystem::is_directory(backup_dir, ec)) {
+        error_out = "Backup folder not found.";
+        return false;
+    }
+    // Safety backup of current saves before restoring.
+    if (std::filesystem::exists(saves_dir, ec) && std::filesystem::is_directory(saves_dir, ec)) {
+        const auto cur_stats = MeasureDirectoryStats(saves_dir, 100);
+        if (cur_stats.file_count > 0) {
+            safety_backup_out = backups_dir / ("before-restore-" + MakeTimestampSlug());
+            std::filesystem::create_directories(safety_backup_out, ec);
+            std::filesystem::copy(saves_dir, safety_backup_out,
+                                  std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
+            if (ec) {
+                error_out = "Failed creating safety backup before restore: " + ec.message();
+                return false;
+            }
+        }
+    }
+    std::filesystem::remove_all(saves_dir, ec);
+    ec.clear();
+    std::filesystem::create_directories(saves_dir, ec);
+    std::filesystem::copy(backup_dir, saves_dir,
+                          std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) {
+        error_out = "Failed restoring backup: " + ec.message();
+        return false;
+    }
+    return true;
+}
+
+CacheStats MeasureDirectoryStats(const std::filesystem::path& dir, std::size_t max_files) {
+    CacheStats st;
+    std::error_code ec;
+    if (dir.empty() || !std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
+        return st;
+    }
+    for (const auto& ent : std::filesystem::recursive_directory_iterator(
+             dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+        if (ec) { ec.clear(); continue; }
+        if (!ent.is_regular_file(ec)) { ec.clear(); continue; }
+        std::error_code sec;
+        st.total_bytes += static_cast<std::uint64_t>(ent.file_size(sec));
+        ++st.file_count;
+        if (st.file_count >= max_files) break;
+    }
+    return st;
+}
+
+bool ClearDirectoryContents(const std::filesystem::path& dir, std::uint64_t& freed_bytes_out, std::string& error_out) {
+    freed_bytes_out = 0;
+    std::error_code ec;
+    if (dir.empty() || !std::filesystem::exists(dir, ec)) return true;
+    const CacheStats before = MeasureDirectoryStats(dir, 200000);
+    for (const auto& ent : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) break;
+        std::error_code rec;
+        std::filesystem::remove_all(ent.path(), rec);
+        if (rec) {
+            error_out = "Some cache files are in use: " + rec.message();
+        }
+    }
+    const CacheStats after = MeasureDirectoryStats(dir, 200000);
+    freed_bytes_out = before.total_bytes > after.total_bytes ? (before.total_bytes - after.total_bytes) : 0;
+    return error_out.empty();
+}
+
+std::uint64_t ReadPlaytimeSeconds(const std::filesystem::path& data_root) {
+    const std::filesystem::path p = (data_root.empty() ? DefaultLauncherDataDir() : data_root) / "playtime.txt";
+    std::ifstream ifs(p);
+    if (!ifs.is_open()) return 0;
+    std::uint64_t val = 0;
+    ifs >> val;
+    return val;
+}
+
+void AddPlaytimeSeconds(const std::filesystem::path& data_root, std::uint64_t delta_seconds) {
+    if (delta_seconds == 0) return;
+    const std::uint64_t total = ReadPlaytimeSeconds(data_root) + delta_seconds;
+    const std::filesystem::path p = (data_root.empty() ? DefaultLauncherDataDir() : data_root) / "playtime.txt";
+    std::string err;
+    AtomicWriteFile(p, std::to_string(total) + "\n", err);
+}
+
+void ResetPlaytimeSeconds(const std::filesystem::path& data_root) {
+    const std::filesystem::path p = (data_root.empty() ? DefaultLauncherDataDir() : data_root) / "playtime.txt";
+    std::string err;
+    AtomicWriteFile(p, "0\n", err);
+}
+
+UpdateCheckResult CheckGitHubLatestRelease(
+    std::string_view repo_slug,
+    std::string_view current_version) {
+    UpdateCheckResult res;
+    res.current_version = std::string(current_version);
+    res.release_url = "https://github.com/" + std::string(repo_slug) + "/releases";
+#if defined(_WIN32)
+    HINTERNET hSession = WinHttpOpen(L"LilithLauncher/1.0",
+                                     WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                     WINHTTP_NO_PROXY_NAME,
+                                     WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) {
+        res.error = "WinHttpOpen failed.";
+        return res;
+    }
+    WinHttpSetTimeouts(hSession, 5000, 5000, 5000, 5000);
+    HINTERNET hConnect = WinHttpConnect(hSession, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    if (!hConnect) {
+        WinHttpCloseHandle(hSession);
+        res.error = "Could not connect to api.github.com.";
+        return res;
+    }
+    const std::string path_utf8 = "/repos/" + std::string(repo_slug) + "/releases/latest";
+    std::wstring path_w(path_utf8.begin(), path_utf8.end());
+    HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", path_w.c_str(), nullptr,
+                                        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                        WINHTTP_FLAG_SECURE);
+    if (!hReq) {
+        WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+        res.error = "Could not open HTTP request.";
+        return res;
+    }
+    const wchar_t* hdr = L"Accept: application/vnd.github+json\r\n";
+    BOOL sent = WinHttpSendRequest(hReq, hdr, static_cast<DWORD>(-1L),
+                                   WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                WinHttpReceiveResponse(hReq, nullptr);
+    std::string body;
+    DWORD status = 0;
+    if (sent) {
+        DWORD sz = sizeof(status);
+        WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX);
+        DWORD avail = 0;
+        while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0 && body.size() < 262144) {
+            std::string chunk(avail, '\0');
+            DWORD read = 0;
+            if (!WinHttpReadData(hReq, chunk.data(), avail, &read) || read == 0) break;
+            chunk.resize(read);
+            body += chunk;
+        }
+    }
+    WinHttpCloseHandle(hReq);
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+
+    if (!sent) {
+        res.error = "Network request failed.";
+        return res;
+    }
+    if (status == 404) {
+        res.ok = true;
+        res.update_available = false;
+        res.latest_version = std::string(current_version);
+        return res;
+    }
+    if (status != 200) {
+        res.error = "HTTP " + std::to_string(status);
+        return res;
+    }
+    json::Value val;
+    std::string perr;
+    if (!json::Parse(body, val, perr) || !val.IsObject()) {
+        res.error = "Malformed release JSON.";
+        return res;
+    }
+    if (const json::Value* tag = val.Find("tag_name"); tag && tag->IsString()) {
+        res.latest_version = tag->string_val;
+    }
+    if (const json::Value* url = val.Find("html_url"); url && url->IsString()) {
+        res.release_url = url->string_val;
+    }
+    res.ok = true;
+    res.update_available = !res.latest_version.empty() && IsVersionNewer(res.latest_version, current_version);
+    return res;
+#else
+    (void)repo_slug;
+    res.ok = false;
+    res.error = "Open releases page to check for updates.";
+    return res;
+#endif
+}
+
+bool CreateLauncherDesktopShortcut(
+    const std::filesystem::path& launcher_exe,
+    std::string& message_out) {
+#if defined(_WIN32)
+    wchar_t desktop[MAX_PATH] = {};
+    if (SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, SHGFP_TYPE_CURRENT, desktop) != S_OK) {
+        message_out = "Could not locate Desktop folder.";
+        return false;
+    }
+    const std::filesystem::path lnk = std::filesystem::path(desktop) / "Blackwall Launcher.lnk";
+    const std::wstring exe_w = launcher_exe.wstring();
+    const std::wstring dir_w = launcher_exe.parent_path().wstring();
+    const std::wstring lnk_w = lnk.wstring();
+    auto esc_ps = [](std::wstring_view ws) {
+        std::wstring out;
+        for (wchar_t c : ws) {
+            if (c == L'\'') out += L"''";
+            else out.push_back(c);
+        }
+        return out;
+    };
+    const std::wstring cmd =
+        L"powershell.exe -NoProfile -WindowStyle Hidden -Command \""
+        L"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('" + esc_ps(lnk_w) + L"');"
+        L"$s.TargetPath='" + esc_ps(exe_w) + L"';"
+        L"$s.WorkingDirectory='" + esc_ps(dir_w) + L"';"
+        L"$s.IconLocation='" + esc_ps(exe_w) + L",0';"
+        L"$s.Save()\"";
+    std::vector<wchar_t> cmd_buf(cmd.begin(), cmd.end());
+    cmd_buf.push_back(L'\0');
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        message_out = "Could not create shortcut.";
+        return false;
+    }
+    WaitForSingleObject(pi.hProcess, 8000);
+    DWORD exit_code = 1;
+    GetExitCodeProcess(pi.hProcess, &exit_code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (exit_code != 0) {
+        message_out = "Shortcut creation failed.";
+        return false;
+    }
+    message_out = "Desktop shortcut created.";
+    return true;
+#else
+    (void)launcher_exe;
+    message_out = "Desktop shortcuts are supported on Windows.";
+    return false;
+#endif
+}
+
+bool RemoveLauncherDesktopShortcut(std::string& message_out) {
+#if defined(_WIN32)
+    wchar_t desktop[MAX_PATH] = {};
+    if (SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, SHGFP_TYPE_CURRENT, desktop) != S_OK) {
+        message_out = "Could not locate Desktop folder.";
+        return false;
+    }
+    const std::filesystem::path lnk = std::filesystem::path(desktop) / "Blackwall Launcher.lnk";
+    std::error_code ec;
+    if (!std::filesystem::exists(lnk, ec)) {
+        message_out = "No desktop shortcut found.";
+        return true;
+    }
+    if (!std::filesystem::remove(lnk, ec) || ec) {
+        message_out = "Could not remove desktop shortcut.";
+        return false;
+    }
+    message_out = "Desktop shortcut removed.";
+    return true;
+#else
+    message_out = "Desktop shortcuts are supported on Windows.";
+    return false;
+#endif
+}
+
+}  // namespace lilith

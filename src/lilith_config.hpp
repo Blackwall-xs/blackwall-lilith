@@ -68,10 +68,17 @@ struct LauncherConfig {
     std::string compat_allow_tearing = "auto";
     std::string compat_hdr = "off";
     int compat_hdr_paper_white = 0;   // 0 = runtime default (150 nits), else 80..500
-    int compat_hdr_peak_nits = 0;     // 0 = auto, else 200..4000
+    int compat_hdr_peak_nits = 0;     // 0 = auto, else 400..4000
+    int compat_hdr_black_level = -1;  // -1 = default (50), else 0..100
+    int compat_hdr_brightness = -1;   // -1 = default (50), else 0..100
+    int compat_gamma = -1;            // -1 = default (15), else 0..30
+    std::string compat_smooth_frame_pacing = "auto";
+    std::string compat_perf_alerts = "auto";  // auto, always, off
+    std::string compat_panel_scale = "auto";  // auto, 75%, 100%, 125%, 150%, 200%
+    std::string compat_panel_opacity = "auto"; // auto, 30%, 50%, 65%, 80%, 90%, 100%
+    std::string compat_panel_corner = "auto"; // auto, top-left, top-right, bottom-left, bottom-right
+    std::string compat_overlay_theme = "blackwall"; // blackwall, sunset, ember, obsidian, paper, zinc, chalk, ink
     bool compat_ultrawide = false;
-    std::string compat_skip_intro = "auto";
-    std::string compat_fast_startup = "auto";
     bool compat_hide_pipeline_banner = false;
     bool compat_perf_overlay = false;
     std::string compat_game_language = "auto";
@@ -79,6 +86,7 @@ struct LauncherConfig {
     // Compatibility engine: Upscaling & Frame Generation
     std::string compat_upscaler = "off";
     std::string compat_upscaler_mode = "auto";
+    std::string compat_rr_mode = "auto";
     std::string compat_dlss_preset = "default";
     std::string compat_rr_preset = "default";
     std::string compat_dlss_int8 = "off";
@@ -88,8 +96,17 @@ struct LauncherConfig {
     std::string compat_frame_generation = "off";
     std::string compat_frame_generator = "auto";
     std::string compat_reflex = "auto";
+    bool compat_frame_warp = false;
+    std::string compat_frame_warp_reach = "1.9";
     std::string compat_ray_reconstruction = "off";
     bool compat_max_rt = false;
+    std::string compat_neural_rendering = "off";
+    std::string compat_nr_scale = "100%";
+    std::string compat_nr_intensity = "100%";
+    std::string compat_nr_structure = "100%";
+    std::string compat_nr_tone = "0%";
+    std::string compat_nr_skin = "auto";
+    std::string compat_exposure = "0.0";
 
     // Compatibility engine: Quality, World & GPU Fixes
     std::string compat_texture_detail = "full";
@@ -108,33 +125,63 @@ struct LauncherConfig {
     std::string compat_weather_fix = "auto";
     bool compat_shadow_fix = false;
     bool compat_amd_foliage_fix = false;
-    std::string compat_rdna2_shadow_fix = "auto";
-    std::string compat_fog_filter = "auto";
     bool compat_steady_light = false;
-    bool compat_rt_far_objects = false;
     bool compat_first_person = false;
+    int compat_first_person_fov = 0;  // 0 = game default, else 70..120
+    std::string compat_scaling_mode = "auto";
+    std::string compat_taa = "auto";
+    std::string compat_allow_taa_off = "auto";
+    std::string compat_motion_blur = "auto";
+    std::string compat_motion_blur_limit = "auto";
+    std::string compat_motion_blur_scale = "auto";
+    int compat_sync_interval = 0;     // 0 = default, else 1..4
+    std::string compat_tree_tessellation = "auto";
 
     // Compatibility engine: Memory, Performance, Audio, Controller & Mods
     std::string compat_async_compute = "auto";
     bool compat_large_pages = false;
+    int compat_subrender_workers = 0;    // 0 = auto, else 5..8
+    std::string compat_lazy_pipelines = "auto";
+    std::string compat_prepare_mode = "full"; // full, balanced, fast
+    std::string compat_dred = "off";     // off, 1, hw
+    std::string compat_mip_bias = "";    // empty = auto, else e.g. -0.5
+    bool compat_no_mods = false;
     int compat_cache_max_gb = 0;         // 0 = unlimited, else 1..200
     int compat_stream_budget_mb = 0;     // 0 = auto, else 512..65536
     int compat_card_budget_mb = 0;       // 0 = auto, else 512..65536
     int compat_kept_mips_mb = 0;         // 0 = auto, else 64..16384
     int compat_dstorage_cache_gb = 0;    // 0 = auto, else 1..200
     std::string compat_audio_headphones = "auto";
+    int compat_audio_buffer_ms = 0;      // 0 = auto, else 10..200
+    std::string compat_audio_mmcss = "auto";
     std::string compat_mnk = "auto";
+    std::string compat_bindings_path;
     std::string compat_ds_haptics = "auto";
     std::string compat_ds_triggers = "auto";
+    std::string compat_ds_trigger_strength = "auto"; // auto, strong, medium, weak, off
+    std::string compat_ds_trigger_rumble = "auto";
+    std::string compat_ds_sdl = "auto";
     std::string compat_ds_touchpad = "auto";
     std::string compat_ds_speaker = "auto";
+    std::string compat_ds_bt_speaker = "auto";
+    std::string compat_ds_police_radio = "auto";
+    int compat_ds_speaker_gain_db = 0;   // -12..12
     std::string compat_ds_lightbar = "auto";
     std::string compat_ds_ps5_feel = "auto";
     std::string compat_xbox_led = "auto";
-    std::string compat_xbox_triggers = "auto";
     std::string compat_achievements = "auto";
     std::string compat_achievement_toasts = "auto";
     std::string compat_mods_dir;
+    std::string compat_fsr_path;
+    std::string compat_xess_path;
+    std::string compat_dlss_path;
+    std::string compat_mfg_unlocker;
+    std::string compat_shader_replace;
+    std::string compat_custom_env;
+    std::string compat_ui_scale = "auto"; // auto, 85%, 100%, 115%, 125%, 140%
+    bool compat_auto_minimize = false;
+    bool compat_remember_window = true;
+    std::vector<std::pair<std::string, std::string>> compat_engine_overrides;
 
     // LC-1: Unknown keys preserved in memory and round-tripped on save.
     std::vector<std::pair<std::string, json::Value>> unknown_fields;

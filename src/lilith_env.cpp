@@ -75,33 +75,45 @@ bool IsManagedCompatSwitch(std::string_view key) {
         "BWCOMPAT_CACHE_DIR",
         "BWCOMPAT_DATA_DIR",
         "BWCOMPAT_MODS_DIR",
+        "BWCOMPAT_NO_MODS",
         "BWCOMPAT_FRAME_RATE",
         "BWCOMPAT_RESOLUTION",
         "BWCOMPAT_DISPLAY_MODE",
         "BWCOMPAT_VSYNC",
         "BWCOMPAT_NO_TEARING",
+        "BWCOMPAT_SMOOTH_FRAME_PACING",
         "BWCOMPAT_HDR",
         "BWCOMPAT_HDR_PAPER_WHITE",
         "BWCOMPAT_HDR_PEAK_NITS",
         "BWCOMPAT_ULTRAWIDE",
-        "BWCOMPAT_SKIP_INTRO",
-        "BWCOMPAT_FAST_STARTUP",
         "BWCOMPAT_HIDE_PIPELINE_BANNER",
         "BWCOMPAT_PERF_OVERLAY",
+        "BWCOMPAT_PANEL_SCALE",
+        "BWCOMPAT_PANEL_OPACITY",
+        "BWCOMPAT_PANEL_CORNER",
+        "BWCOMPAT_OVERLAY_THEME",
         "BWCOMPAT_GAME_LANGUAGE",
         "BWCOMPAT_UPSCALER",
         "BWCOMPAT_UPSCALER_SCALE",
         "BWCOMPAT_DLSS_PRESET",
-        "BWCOMPAT_RR_PRESET",
+        "BWCOMPAT_DLSS_RR_PRESET",
+        "BWCOMPAT_DLSS_RR_SCALE",
         "BWCOMPAT_DLSS_INT8",
         "BWCOMPAT_DLSS_INT8_FG_ENGINE",
+        "BWCOMPAT_DLSS_PATH",
+        "BWCOMPAT_FSR_PATH",
+        "BWCOMPAT_XESS_PATH",
+        "BWCOMPAT_MFG_UNLOCKER",
+        "BWCOMPAT_SHADER_REPLACE",
         "BWCOMPAT_SHARPENING",
         "BWCOMPAT_SHARPENER",
         "BWCOMPAT_FRAME_GENERATION",
         "BWCOMPAT_FRAME_GENERATOR",
         "BWCOMPAT_REFLEX",
+        "BWCOMPAT_FRAME_WARP_MAX_DEG",
         "BWCOMPAT_RR",
         "BWCOMPAT_RR_RAW_TITLE",
+        "BWCOMPAT_NEURAL_RENDERING",
         "BWCOMPAT_TEXTURE_DETAIL",
         "BWCOMPAT_ANISO_16",
         "BWCOMPAT_FULL_REFLECTIONS",
@@ -118,29 +130,39 @@ bool IsManagedCompatSwitch(std::string_view key) {
         "BWCOMPAT_WEATHER_FIX",
         "BWCOMPAT_SHADOW_FIX",
         "BWCOMPAT_KILLS_GO_ON",
-        "BWCOMPAT_RDNA2_BENT_CONES",
-        "BWCOMPAT_RDNA2_NIGHT_SHADOWS",
-        "BWCOMPAT_FOG_FILTER",
         "BWCOMPAT_STEADY_INDIRECT_LIGHT",
-        "BWCOMPAT_RT_FAR_OBJECTS",
         "BWCOMPAT_FIRST_PERSON",
+        "BWCOMPAT_TREE_TESSELLATION_ALLOW",
+        "BWCOMPAT_ALLOW_TAA_OFF",
         "BWCOMPAT_ASYNC_COMPUTE",
         "BWCOMPAT_LARGE_PAGES",
+        "BWCOMPAT_SUBRENDER_WORKERS",
+        "BWCOMPAT_LAZY_PIPELINES",
+        "BWCOMPAT_D3D12_DRED",
+        "BWCOMPAT_MIP_BIAS",
         "BWCOMPAT_CACHE_MAX_GB",
         "BWCOMPAT_STREAM_BUDGET_MB",
         "BWCOMPAT_CARD_BUDGET_MB",
         "BWCOMPAT_KEPT_MIPS_MB",
         "BWCOMPAT_DSTORAGE_CACHE_GB",
         "BWCOMPAT_AUDIO_HEADPHONES",
+        "BWCOMPAT_AUDIO_BUFFER_MS",
+        "BWCOMPAT_AUDIO_MMCSS",
         "BWCOMPAT_MNK",
+        "BWCOMPAT_MNK_BINDINGS",
         "BWCOMPAT_DS_HAPTICS",
         "BWCOMPAT_DS_TRIGGERS",
+        "BWCOMPAT_DS_TRIGGER_STRENGTH",
+        "BWCOMPAT_DS_TRIGGER_RUMBLE",
+        "BWCOMPAT_DS_SDL",
         "BWCOMPAT_DS_TOUCHPAD",
         "BWCOMPAT_DS_SPEAKER",
+        "BWCOMPAT_DS_BT_SPEAKER",
+        "BWCOMPAT_DS_POLICE_RADIO",
+        "BWCOMPAT_DS_SPEAKER_GAIN_DB",
         "BWCOMPAT_DS_LIGHTBAR",
         "BWCOMPAT_DS_PS5_FEEL",
         "BWCOMPAT_XBOX_LED",
-        "BWCOMPAT_IMPULSE_TRIGGERS",
         "BWCOMPAT_ACHIEVEMENTS",
         "BWCOMPAT_ACHIEVEMENT_TOASTS",
     };
@@ -418,6 +440,25 @@ EnvBuildResult BuildChildEnvironment(
         if (!cfg.compat_mods_dir.empty()) {
             result.env.emplace_back("BWCOMPAT_MODS_DIR", cfg.compat_mods_dir);
         }
+        emit_bool("BWCOMPAT_NO_MODS", cfg.compat_no_mods);
+        if (!cfg.compat_fsr_path.empty()) {
+            result.env.emplace_back("BWCOMPAT_FSR_PATH", cfg.compat_fsr_path);
+        }
+        if (!cfg.compat_xess_path.empty()) {
+            result.env.emplace_back("BWCOMPAT_XESS_PATH", cfg.compat_xess_path);
+        }
+        if (!cfg.compat_dlss_path.empty()) {
+            result.env.emplace_back("BWCOMPAT_DLSS_PATH", cfg.compat_dlss_path);
+        }
+        if (!cfg.compat_mfg_unlocker.empty()) {
+            result.env.emplace_back("BWCOMPAT_MFG_UNLOCKER", cfg.compat_mfg_unlocker);
+        }
+        if (!cfg.compat_shader_replace.empty()) {
+            result.env.emplace_back("BWCOMPAT_SHADER_REPLACE", cfg.compat_shader_replace);
+        }
+        if (!cfg.compat_bindings_path.empty()) {
+            result.env.emplace_back("BWCOMPAT_MNK_BINDINGS", cfg.compat_bindings_path);
+        }
         emit_if_not("BWCOMPAT_RESOLUTION", cfg.compat_resolution, "auto");
         emit_if_not("BWCOMPAT_DISPLAY_MODE", cfg.compat_display_mode, "auto");
         emit_if_not("BWCOMPAT_VSYNC", cfg.compat_vsync, "auto");
@@ -426,6 +467,7 @@ EnvBuildResult BuildChildEnvironment(
         } else if (cfg.compat_allow_tearing == "on") {
             result.env.emplace_back("BWCOMPAT_NO_TEARING", "0");
         }
+        emit_tri_01("BWCOMPAT_SMOOTH_FRAME_PACING", cfg.compat_smooth_frame_pacing);
         emit_if_not("BWCOMPAT_HDR", cfg.compat_hdr, "off");
         if (cfg.compat_hdr_paper_white > 0) {
             result.env.emplace_back("BWCOMPAT_HDR_PAPER_WHITE", std::to_string(cfg.compat_hdr_paper_white));
@@ -434,15 +476,18 @@ EnvBuildResult BuildChildEnvironment(
             result.env.emplace_back("BWCOMPAT_HDR_PEAK_NITS", std::to_string(cfg.compat_hdr_peak_nits));
         }
         emit_bool("BWCOMPAT_ULTRAWIDE", cfg.compat_ultrawide);
-        emit_tri_01("BWCOMPAT_SKIP_INTRO", cfg.compat_skip_intro);
-        emit_tri_01("BWCOMPAT_FAST_STARTUP", cfg.compat_fast_startup);
         emit_bool("BWCOMPAT_HIDE_PIPELINE_BANNER", cfg.compat_hide_pipeline_banner);
         emit_bool("BWCOMPAT_PERF_OVERLAY", cfg.compat_perf_overlay);
+        emit_if_not("BWCOMPAT_PANEL_SCALE", cfg.compat_panel_scale, "auto");
+        emit_if_not("BWCOMPAT_PANEL_OPACITY", cfg.compat_panel_opacity, "auto");
+        emit_if_not("BWCOMPAT_PANEL_CORNER", cfg.compat_panel_corner, "auto");
+        emit_if_not("BWCOMPAT_OVERLAY_THEME", cfg.compat_overlay_theme, "blackwall");
         emit_if_not("BWCOMPAT_GAME_LANGUAGE", cfg.compat_game_language, "auto");
         emit_if_not("BWCOMPAT_UPSCALER", cfg.compat_upscaler, "off");
         emit_if_not("BWCOMPAT_UPSCALER_SCALE", cfg.compat_upscaler_mode, "auto");
         emit_if_not("BWCOMPAT_DLSS_PRESET", cfg.compat_dlss_preset, "default");
-        emit_if_not("BWCOMPAT_RR_PRESET", cfg.compat_rr_preset, "default");
+        emit_if_not("BWCOMPAT_DLSS_RR_PRESET", cfg.compat_rr_preset, "default");
+        emit_if_not("BWCOMPAT_DLSS_RR_SCALE", cfg.compat_rr_mode, "auto");
         emit_if_not("BWCOMPAT_DLSS_INT8", cfg.compat_dlss_int8, "off");
         if (cfg.compat_dlss_int8 != "off" && cfg.compat_dlss_int8_fg_engine == "xess") {
             result.env.emplace_back("BWCOMPAT_DLSS_INT8_FG_ENGINE", "xess");
@@ -454,8 +499,12 @@ EnvBuildResult BuildChildEnvironment(
         emit_if_not("BWCOMPAT_FRAME_GENERATION", cfg.compat_frame_generation, "off");
         emit_if_not("BWCOMPAT_FRAME_GENERATOR", cfg.compat_frame_generator, "auto");
         emit_if_not("BWCOMPAT_REFLEX", cfg.compat_reflex, "auto");
+        if (cfg.compat_frame_warp && !cfg.compat_frame_warp_reach.empty() && cfg.compat_frame_warp_reach != "1.9") {
+            result.env.emplace_back("BWCOMPAT_FRAME_WARP_MAX_DEG", cfg.compat_frame_warp_reach);
+        }
         emit_if_not("BWCOMPAT_RR", cfg.compat_ray_reconstruction, "off");
         emit_bool("BWCOMPAT_RR_RAW_TITLE", cfg.compat_max_rt);
+        emit_if_not("BWCOMPAT_NEURAL_RENDERING", cfg.compat_neural_rendering, "off");
         emit_if_not("BWCOMPAT_TEXTURE_DETAIL", cfg.compat_texture_detail, "full");
         emit_bool("BWCOMPAT_ANISO_16", cfg.compat_aniso_16);
         emit_bool("BWCOMPAT_FULL_REFLECTIONS", cfg.compat_full_reflections);
@@ -474,14 +523,24 @@ EnvBuildResult BuildChildEnvironment(
         if (cfg.compat_amd_foliage_fix) {
             result.env.emplace_back("BWCOMPAT_KILLS_GO_ON", "all");
         }
-        emit_tri_01("BWCOMPAT_RDNA2_BENT_CONES", cfg.compat_rdna2_shadow_fix);
-        emit_tri_01("BWCOMPAT_RDNA2_NIGHT_SHADOWS", cfg.compat_rdna2_shadow_fix);
-        emit_tri_01("BWCOMPAT_FOG_FILTER", cfg.compat_fog_filter);
         emit_bool("BWCOMPAT_STEADY_INDIRECT_LIGHT", cfg.compat_steady_light);
-        emit_bool("BWCOMPAT_RT_FAR_OBJECTS", cfg.compat_rt_far_objects);
         emit_bool("BWCOMPAT_FIRST_PERSON", cfg.compat_first_person);
+        if (cfg.compat_tree_tessellation == "on") {
+            result.env.emplace_back("BWCOMPAT_TREE_TESSELLATION_ALLOW", "1");
+        }
+        emit_tri_01("BWCOMPAT_ALLOW_TAA_OFF", cfg.compat_allow_taa_off);
         emit_if_not("BWCOMPAT_ASYNC_COMPUTE", cfg.compat_async_compute, "auto");
         emit_bool("BWCOMPAT_LARGE_PAGES", cfg.compat_large_pages);
+        if (cfg.compat_subrender_workers >= 5) {
+            result.env.emplace_back("BWCOMPAT_SUBRENDER_WORKERS", std::to_string(cfg.compat_subrender_workers));
+        }
+        emit_tri_01("BWCOMPAT_LAZY_PIPELINES", cfg.compat_lazy_pipelines);
+        if (cfg.compat_dred != "off" && !cfg.compat_dred.empty()) {
+            result.env.emplace_back("BWCOMPAT_D3D12_DRED", cfg.compat_dred);
+        }
+        if (!cfg.compat_mip_bias.empty()) {
+            result.env.emplace_back("BWCOMPAT_MIP_BIAS", cfg.compat_mip_bias);
+        }
         if (cfg.compat_cache_max_gb > 0) {
             result.env.emplace_back("BWCOMPAT_CACHE_MAX_GB", std::to_string(cfg.compat_cache_max_gb));
         }
@@ -498,17 +557,52 @@ EnvBuildResult BuildChildEnvironment(
             result.env.emplace_back("BWCOMPAT_DSTORAGE_CACHE_GB", std::to_string(cfg.compat_dstorage_cache_gb));
         }
         emit_if_not("BWCOMPAT_AUDIO_HEADPHONES", cfg.compat_audio_headphones, "auto");
+        if (cfg.compat_audio_buffer_ms >= 10) {
+            result.env.emplace_back("BWCOMPAT_AUDIO_BUFFER_MS", std::to_string(cfg.compat_audio_buffer_ms));
+        }
+        emit_tri_01("BWCOMPAT_AUDIO_MMCSS", cfg.compat_audio_mmcss);
         emit_tri_01("BWCOMPAT_MNK", cfg.compat_mnk);
         emit_if_not("BWCOMPAT_DS_HAPTICS", cfg.compat_ds_haptics, "auto");
         emit_if_not("BWCOMPAT_DS_TRIGGERS", cfg.compat_ds_triggers, "auto");
+        emit_if_not("BWCOMPAT_DS_TRIGGER_STRENGTH", cfg.compat_ds_trigger_strength, "auto");
+        emit_tri_01("BWCOMPAT_DS_TRIGGER_RUMBLE", cfg.compat_ds_trigger_rumble);
+        emit_tri_01("BWCOMPAT_DS_SDL", cfg.compat_ds_sdl);
         emit_if_not("BWCOMPAT_DS_TOUCHPAD", cfg.compat_ds_touchpad, "auto");
         emit_if_not("BWCOMPAT_DS_SPEAKER", cfg.compat_ds_speaker, "auto");
+        emit_tri_01("BWCOMPAT_DS_BT_SPEAKER", cfg.compat_ds_bt_speaker);
+        emit_tri_01("BWCOMPAT_DS_POLICE_RADIO", cfg.compat_ds_police_radio);
+        if (cfg.compat_ds_speaker_gain_db != 0) {
+            result.env.emplace_back("BWCOMPAT_DS_SPEAKER_GAIN_DB", std::to_string(cfg.compat_ds_speaker_gain_db));
+        }
         emit_if_not("BWCOMPAT_DS_LIGHTBAR", cfg.compat_ds_lightbar, "auto");
         emit_if_not("BWCOMPAT_DS_PS5_FEEL", cfg.compat_ds_ps5_feel, "auto");
         emit_if_not("BWCOMPAT_XBOX_LED", cfg.compat_xbox_led, "auto");
-        emit_tri_01("BWCOMPAT_IMPULSE_TRIGGERS", cfg.compat_xbox_triggers);
         emit_tri_01("BWCOMPAT_ACHIEVEMENTS", cfg.compat_achievements);
         emit_tri_01("BWCOMPAT_ACHIEVEMENT_TOASTS", cfg.compat_achievement_toasts);
+        // Custom user BWCOMPAT_* overrides separated by semicolons.
+        if (!cfg.compat_custom_env.empty()) {
+            std::size_t pos = 0;
+            while (pos < cfg.compat_custom_env.size()) {
+                const std::size_t semi = cfg.compat_custom_env.find(';', pos);
+                std::string_view part = (semi == std::string::npos)
+                    ? std::string_view(cfg.compat_custom_env).substr(pos)
+                    : std::string_view(cfg.compat_custom_env).substr(pos, semi - pos);
+                while (!part.empty() && std::isspace(static_cast<unsigned char>(part.front()))) part.remove_prefix(1);
+                while (!part.empty() && std::isspace(static_cast<unsigned char>(part.back()))) part.remove_suffix(1);
+                const std::size_t eq = part.find('=');
+                if (eq != std::string_view::npos && eq > 0) {
+                    std::string k = ToUpperAscii(part.substr(0, eq));
+                    while (!k.empty() && std::isspace(static_cast<unsigned char>(k.back()))) k.pop_back();
+                    std::string_view v = part.substr(eq + 1);
+                    while (!v.empty() && std::isspace(static_cast<unsigned char>(v.front()))) v.remove_prefix(1);
+                    if (StartsWithCaseInsensitive(k, "BWCOMPAT_") && !k.empty()) {
+                        result.env.emplace_back(std::move(k), std::string(v));
+                    }
+                }
+                if (semi == std::string::npos) break;
+                pos = semi + 1;
+            }
+        }
         (void)unclean_end_dir;
     } else {
         // Write back non-default managed switches only (ENV-2).
@@ -592,7 +686,8 @@ StageCommand BuildStageCommand(
                     cmd.args.push_back(cfg.package_dir);
                 }
                 cmd.args.push_back("--prepare-mode");
-                cmd.args.push_back(dry_run ? "fast" : "full");
+                cmd.args.push_back(dry_run ? "fast"
+                                           : (cfg.compat_prepare_mode.empty() ? "full" : cfg.compat_prepare_mode));
                 if (cfg.compat_renderer == "native") {
                     cmd.args.push_back("--native");
                 }

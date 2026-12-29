@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "lilith_compat_ini.hpp"
 #include "lilith_config.hpp"
 #include "lilith_diag.hpp"
 #include "lilith_env.hpp"
@@ -578,13 +579,20 @@ int main() {
         ccfg.compat_hdr_paper_white = 200;
         ccfg.compat_hdr_peak_nits = 1000;
         ccfg.compat_ultrawide = true;
-        ccfg.compat_skip_intro = "on";
-        ccfg.compat_fast_startup = "on";
         ccfg.compat_hide_pipeline_banner = true;
         ccfg.compat_perf_overlay = true;
+        ccfg.compat_panel_scale = "125%";
+        ccfg.compat_panel_opacity = "80%";
+        ccfg.compat_panel_corner = "top-right";
+        ccfg.compat_overlay_theme = "blackwall";
+        ccfg.compat_smooth_frame_pacing = "on";
+        ccfg.compat_hdr_black_level = 35;
+        ccfg.compat_hdr_brightness = 60;
+        ccfg.compat_gamma = 14;
         ccfg.compat_game_language = "pt-PT";
         ccfg.compat_upscaler = "fsr";
         ccfg.compat_upscaler_mode = "quality";
+        ccfg.compat_rr_mode = "balanced";
         ccfg.compat_dlss_preset = "k";
         ccfg.compat_rr_preset = "j";
         ccfg.compat_dlss_int8 = "auto-precision";
@@ -594,8 +602,12 @@ int main() {
         ccfg.compat_frame_generation = "2x";
         ccfg.compat_frame_generator = "fsr";
         ccfg.compat_reflex = "boost";
+        ccfg.compat_frame_warp = true;
+        ccfg.compat_frame_warp_reach = "2.5";
         ccfg.compat_ray_reconstruction = "on";
         ccfg.compat_max_rt = true;
+        ccfg.compat_neural_rendering = "on";
+        ccfg.compat_nr_scale = "75%";
         ccfg.compat_texture_detail = "1 level down";
         ccfg.compat_aniso_16 = true;
         ccfg.compat_full_reflections = true;
@@ -612,31 +624,46 @@ int main() {
         ccfg.compat_weather_fix = "on";
         ccfg.compat_shadow_fix = true;
         ccfg.compat_amd_foliage_fix = true;
-        ccfg.compat_rdna2_shadow_fix = "on";
-        ccfg.compat_fog_filter = "off";
         ccfg.compat_steady_light = true;
-        ccfg.compat_rt_far_objects = true;
         ccfg.compat_first_person = true;
+        ccfg.compat_first_person_fov = 95;
+        ccfg.compat_tree_tessellation = "on";
+        ccfg.compat_allow_taa_off = "on";
         ccfg.compat_async_compute = "on";
         ccfg.compat_large_pages = true;
+        ccfg.compat_subrender_workers = 6;
+        ccfg.compat_lazy_pipelines = "on";
+        ccfg.compat_dred = "1";
+        ccfg.compat_mip_bias = "-0.5";
+        ccfg.compat_no_mods = true;
         ccfg.compat_cache_max_gb = 20;
         ccfg.compat_stream_budget_mb = 4096;
         ccfg.compat_card_budget_mb = 8192;
         ccfg.compat_kept_mips_mb = 512;
         ccfg.compat_dstorage_cache_gb = 12;
         ccfg.compat_audio_headphones = "1";
+        ccfg.compat_audio_buffer_ms = 60;
+        ccfg.compat_audio_mmcss = "on";
         ccfg.compat_mnk = "on";
         ccfg.compat_ds_haptics = "on";
         ccfg.compat_ds_triggers = "off";
+        ccfg.compat_ds_trigger_strength = "medium";
+        ccfg.compat_ds_trigger_rumble = "on";
+        ccfg.compat_ds_sdl = "on";
         ccfg.compat_ds_touchpad = "on";
         ccfg.compat_ds_speaker = "police";
+        ccfg.compat_ds_bt_speaker = "on";
+        ccfg.compat_ds_police_radio = "on";
+        ccfg.compat_ds_speaker_gain_db = 3;
         ccfg.compat_ds_lightbar = "dynamic";
         ccfg.compat_ds_ps5_feel = "on";
         ccfg.compat_xbox_led = "off";
-        ccfg.compat_xbox_triggers = "off";
         ccfg.compat_achievements = "on";
         ccfg.compat_achievement_toasts = "on";
         ccfg.compat_mods_dir = "C:\\Mods\\Title";
+        ccfg.compat_fsr_path = "C:\\Runtimes\\fsr";
+        ccfg.compat_xess_path = "C:\\Runtimes\\xess";
+        ccfg.compat_custom_env = "BWCOMPAT_TEST_CUSTOM=42";
 
         const std::string serialized = lilith::SerializeConfig(ccfg);
         const lilith::ConfigLoadResult reloaded = lilith::LoadConfigFromString(serialized);
@@ -688,30 +715,47 @@ int main() {
         SX_REQUIRE(find_cenv("BWCOMPAT_CONSOLE") == "series-s");
         SX_REQUIRE(find_cenv("BWCOMPAT_MODS_DIR") == "C:\\Mods\\Title");
         SX_REQUIRE(find_cenv("BWCOMPAT_NO_TEARING") == "1");
-        SX_REQUIRE(find_cenv("BWCOMPAT_SKIP_INTRO") == "1");
-        SX_REQUIRE(find_cenv("BWCOMPAT_FAST_STARTUP") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_SMOOTH_FRAME_PACING") == "1");
         SX_REQUIRE(find_cenv("BWCOMPAT_HIDE_PIPELINE_BANNER") == "1");
         SX_REQUIRE(find_cenv("BWCOMPAT_PERF_OVERLAY") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_PANEL_SCALE") == "125%");
+        SX_REQUIRE(find_cenv("BWCOMPAT_PANEL_CORNER") == "top-right");
         SX_REQUIRE(find_cenv("BWCOMPAT_GAME_LANGUAGE") == "pt-PT");
         SX_REQUIRE(find_cenv("BWCOMPAT_DLSS_PRESET") == "k");
-        SX_REQUIRE(find_cenv("BWCOMPAT_RR_PRESET") == "j");
+        SX_REQUIRE(find_cenv("BWCOMPAT_DLSS_RR_PRESET") == "j");
+        SX_REQUIRE(find_cenv("BWCOMPAT_DLSS_RR_SCALE") == "balanced");
         SX_REQUIRE(find_cenv("BWCOMPAT_DLSS_INT8") == "auto-precision");
         SX_REQUIRE(find_cenv("BWCOMPAT_DLSS_INT8_FG_ENGINE") == "xess");
+        SX_REQUIRE(find_cenv("BWCOMPAT_FSR_PATH") == "C:\\Runtimes\\fsr");
+        SX_REQUIRE(find_cenv("BWCOMPAT_XESS_PATH") == "C:\\Runtimes\\xess");
+        SX_REQUIRE(find_cenv("BWCOMPAT_NO_MODS") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_FRAME_WARP_MAX_DEG") == "2.5");
+        SX_REQUIRE(find_cenv("BWCOMPAT_NEURAL_RENDERING") == "on");
         SX_REQUIRE(find_cenv("BWCOMPAT_SHADOW_FIX") == "1");
         SX_REQUIRE(find_cenv("BWCOMPAT_KILLS_GO_ON") == "all");
-        SX_REQUIRE(find_cenv("BWCOMPAT_RDNA2_BENT_CONES") == "1");
-        SX_REQUIRE(find_cenv("BWCOMPAT_RDNA2_NIGHT_SHADOWS") == "1");
-        SX_REQUIRE(find_cenv("BWCOMPAT_FOG_FILTER") == "0");
         SX_REQUIRE(find_cenv("BWCOMPAT_STEADY_INDIRECT_LIGHT") == "1");
-        SX_REQUIRE(find_cenv("BWCOMPAT_RT_FAR_OBJECTS") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_TREE_TESSELLATION_ALLOW") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_ALLOW_TAA_OFF") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_SUBRENDER_WORKERS") == "6");
+        SX_REQUIRE(find_cenv("BWCOMPAT_LAZY_PIPELINES") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_D3D12_DRED") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_MIP_BIAS") == "-0.5");
         SX_REQUIRE(find_cenv("BWCOMPAT_STREAM_BUDGET_MB") == "4096");
         SX_REQUIRE(find_cenv("BWCOMPAT_CARD_BUDGET_MB") == "8192");
         SX_REQUIRE(find_cenv("BWCOMPAT_KEPT_MIPS_MB") == "512");
         SX_REQUIRE(find_cenv("BWCOMPAT_DSTORAGE_CACHE_GB") == "12");
+        SX_REQUIRE(find_cenv("BWCOMPAT_AUDIO_BUFFER_MS") == "60");
+        SX_REQUIRE(find_cenv("BWCOMPAT_AUDIO_MMCSS") == "1");
         SX_REQUIRE(find_cenv("BWCOMPAT_DS_SPEAKER") == "police");
-        SX_REQUIRE(find_cenv("BWCOMPAT_IMPULSE_TRIGGERS") == "0");
+        SX_REQUIRE(find_cenv("BWCOMPAT_DS_TRIGGER_STRENGTH") == "medium");
+        SX_REQUIRE(find_cenv("BWCOMPAT_DS_TRIGGER_RUMBLE") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_DS_SDL") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_DS_BT_SPEAKER") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_DS_POLICE_RADIO") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_DS_SPEAKER_GAIN_DB") == "3");
         SX_REQUIRE(find_cenv("BWCOMPAT_ACHIEVEMENTS") == "1");
         SX_REQUIRE(find_cenv("BWCOMPAT_ACHIEVEMENT_TOASTS") == "1");
+        SX_REQUIRE(find_cenv("BWCOMPAT_TEST_CUSTOM") == "42");
         SX_REQUIRE(find_cenv("BWCOMPAT_GAME_DIR") == "C:\\Games\\Title");
         SX_REQUIRE(find_cenv("BWCOMPAT_CACHE_DIR") == (compat_prof / "cache").string());
         SX_REQUIRE(find_cenv("BWCOMPAT_DATA_DIR") == (compat_prof / "data").string());
@@ -778,6 +822,75 @@ int main() {
         SX_REQUIRE(pcfg.frame_cap == 60);
         SX_REQUIRE(lilith::EstimateCompatVramGib(pcfg) > lilith::EstimateCompatVramGib(lilith::LauncherConfig{}));
         SX_REQUIRE(lilith::CountNonDefaultCompatSettings(pcfg) >= 5);
+
+        // Verify new lilith_compat_ini module (INI round-trip, VRAM breakdown, mods toggle, named profiles, playtime).
+        {
+            TempDirGuard itmp("compat_ini");
+            const std::filesystem::path data_dir = itmp.path / "data";
+            std::string ierr;
+            SX_REQUIRE(lilith::SyncCompatSettingsIni(data_dir, ccfg, ierr));
+            SX_REQUIRE(std::filesystem::exists(data_dir / "settings.ini"));
+            const std::string ini_text = ReadTextFile(data_dir / "settings.ini");
+            SX_REQUIRE(ini_text.find("hdr_black_level = 35") != std::string::npos);
+            SX_REQUIRE(ini_text.find("hdr_brightness = 60") != std::string::npos);
+            SX_REQUIRE(ini_text.find("gamma = 14") != std::string::npos);
+            SX_REQUIRE(ini_text.find("first_person_fov = 95") != std::string::npos);
+            SX_REQUIRE(ini_text.find("neural_rendering = on") != std::string::npos);
+
+            // bindings.ini round-trip.
+            const std::filesystem::path bpath = data_dir / "bindings.ini";
+            lilith::CompatBindingsConfig bc;
+            bc.native_aim = false;
+            bc.invert_y = true;
+            bc.prompts = "playstation";
+            bc.gas_rise_ms = 700;
+            bc.sprint_mode = "hold";
+            SX_REQUIRE(lilith::SaveCompatBindings(bpath, bc, ierr));
+            const auto b_back = lilith::LoadCompatBindings(bpath);
+            SX_REQUIRE(!b_back.native_aim);
+            SX_REQUIRE(b_back.invert_y);
+            SX_REQUIRE(b_back.prompts == "playstation");
+            SX_REQUIRE(b_back.gas_rise_ms == 700);
+            SX_REQUIRE(b_back.sprint_mode == "hold");
+
+            // Named profiles CRUD.
+            SX_REQUIRE(lilith::SaveNamedProfile(itmp.path, "RX6750XT", ccfg, ierr));
+            const auto profs = lilith::ListNamedProfiles(itmp.path);
+            SX_REQUIRE(profs.size() == 2);
+            SX_REQUIRE(lilith::RenameNamedProfile(itmp.path, "RX6750XT", "AMD1440p", ierr));
+            lilith::LauncherConfig loaded_p;
+            SX_REQUIRE(lilith::LoadNamedProfile(itmp.path, "AMD1440p", loaded_p, ierr));
+            SX_REQUIRE(loaded_p.compat_hdr_black_level == 35);
+            SX_REQUIRE(lilith::DeleteNamedProfile(itmp.path, "AMD1440p", ierr));
+
+            // Real VRAM breakdown & trim.
+            const auto vb_over = lilith::EstimateCompatVramBreakdown(pcfg, 8.0, true);
+            SX_REQUIRE(vb_over.verdict == "over");
+            SX_REQUIRE(!vb_over.segments.empty());
+            lilith::LauncherConfig trim_cfg = pcfg;
+            SX_REQUIRE(lilith::ApplyVramTrim(trim_cfg, 8.0, true));
+            const auto vb_after = lilith::EstimateCompatVramBreakdown(trim_cfg, 8.0, true);
+            SX_REQUIRE(vb_after.estimated_gb < vb_over.estimated_gb);
+
+            // Mods toggle & marker.
+            const std::filesystem::path mdir = itmp.path / "mods";
+            WriteTextFile(mdir / "sample.asi", "stub");
+            auto mods = lilith::ListCompatMods(mdir);
+            SX_REQUIRE(mods.size() == 1 && mods[0].enabled);
+            SX_REQUIRE(lilith::ToggleCompatMod(mods[0], false, ierr));
+            mods = lilith::ListCompatMods(mdir);
+            SX_REQUIRE(mods.size() == 1 && !mods[0].enabled);
+            SX_REQUIRE(lilith::SetAllModsDisabledMarker(mdir, true, ierr));
+            SX_REQUIRE(lilith::AreAllModsDisabledByMarker(mdir));
+            SX_REQUIRE(lilith::SetAllModsDisabledMarker(mdir, false, ierr));
+            SX_REQUIRE(!lilith::AreAllModsDisabledByMarker(mdir));
+
+            // Playtime.
+            lilith::AddPlaytimeSeconds(itmp.path, 125);
+            SX_REQUIRE(lilith::ReadPlaytimeSeconds(itmp.path) == 125);
+            lilith::ResetPlaytimeSeconds(itmp.path);
+            SX_REQUIRE(lilith::ReadPlaytimeSeconds(itmp.path) == 0);
+        }
 
         lilith::LauncherConfig bal;
         lilith::ApplyCompatibilityPreset(bal, "balanced");

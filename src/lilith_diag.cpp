@@ -1284,8 +1284,21 @@ SingleInstanceGuard::~SingleInstanceGuard() {
 bool SingleInstanceGuard::Acquire(const std::filesystem::path& lock_dir, std::string& error_out) {
     error_out.clear();
 #if defined(_WIN32)
-    (void)lock_dir;
-    HANDLE mtx = CreateMutexW(nullptr, TRUE, L"Local\\BlackwallLilithSingleInstance");
+    std::error_code ec;
+    std::filesystem::path norm = std::filesystem::weakly_canonical(lock_dir, ec);
+    if (ec) {
+        norm = lock_dir.lexically_normal();
+    }
+    const std::string key = ToLowerAscii(norm.generic_string());
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (unsigned char c : key) {
+        hash ^= static_cast<std::uint64_t>(c);
+        hash *= 1099511628211ULL;
+    }
+    wchar_t name[96] = {};
+    swprintf_s(name, L"Local\\BlackwallLilithSingleInstance_%016llx",
+               static_cast<unsigned long long>(hash));
+    HANDLE mtx = CreateMutexW(nullptr, TRUE, name);
     if (mtx == nullptr) {
         error_out = "Failed to create single-instance mutex.";
         return false;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "lilith_config.hpp"
+#include "lilith_compat_ini.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -122,6 +123,20 @@ const char* const kAllowedYellowFilter = "auto,0%,25%,50%,75%,100%";
 const char* const kAllowedHeadphones = "auto,1,0";
 const char* const kAllowedDsSpeaker = "auto,off,police,all";
 const char* const kAllowedLightbar = "auto,dynamic,off";
+const char* const kAllowedPerfAlerts = "auto,always,off";
+const char* const kAllowedPanelScales = "auto,75%,100%,125%,150%,200%";
+const char* const kAllowedPanelOpacities = "auto,30%,50%,65%,80%,90%,100%";
+const char* const kAllowedPanelCorners = "auto,top-left,top-right,bottom-left,bottom-right";
+const char* const kAllowedOverlayThemes = "blackwall,sunset,ember,obsidian,paper,zinc,chalk,ink";
+const char* const kAllowedNrScales = "100%,75%,50%,25%";
+const char* const kAllowedNrLevels = "0%,5%,10%,15%,20%,25%,30%,35%,40%,45%,50%,55%,60%,65%,70%,75%,80%,85%,90%,95%,100%";
+const char* const kAllowedNrSkin = "auto,0%,5%,10%,15%,20%,25%,30%,35%,40%,45%,50%,55%,60%,65%,70%,75%,80%,85%,90%,95%,100%";
+const char* const kAllowedExposure = "-2.0,-1.5,-1.0,-0.75,-0.5,-0.25,0.0,+0.25,+0.5,+0.75,+1.0,+1.5,+2.0";
+const char* const kAllowedFrameWarpReach = "1.0,1.5,1.9,2.5,3.0,4.0";
+const char* const kAllowedPrepareMode = "full,balanced,fast";
+const char* const kAllowedDred = "off,1,hw";
+const char* const kAllowedTriggerStrength = "auto,strong,medium,weak,off";
+const char* const kAllowedUiScale = "auto,85%,100%,115%,125%,140%";
 
 // LC-7: Compatibility migration shim for retired keys and v0 files.
 bool ApplyLegacyMigrations(json::Value& obj, std::vector<std::string>& warnings) {
@@ -216,14 +231,22 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
         {"compat_hdr", ConfigFieldType::kEnum, "off", 0, 0, kAllowedHdr, "off, on, or renodx"},
         {"compat_hdr_paper_white", ConfigFieldType::kInt, "0", 0, 500, nullptr, "0 (default) or nits up to 500"},
         {"compat_hdr_peak_nits", ConfigFieldType::kInt, "0", 0, 4000, nullptr, "0 (auto) or nits up to 4000"},
+        {"compat_hdr_black_level", ConfigFieldType::kInt, "-1", -1, 100, nullptr, "-1 (default) or 0..100"},
+        {"compat_hdr_brightness", ConfigFieldType::kInt, "-1", -1, 100, nullptr, "-1 (default) or 0..100"},
+        {"compat_gamma", ConfigFieldType::kInt, "-1", -1, 30, nullptr, "-1 (default) or 0..30"},
+        {"compat_smooth_frame_pacing", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_perf_alerts", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedPerfAlerts, "auto, always, or off"},
+        {"compat_panel_scale", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedPanelScales, "auto or 75%..200%"},
+        {"compat_panel_opacity", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedPanelOpacities, "auto or 30%..100%"},
+        {"compat_panel_corner", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedPanelCorners, "auto or screen corner"},
+        {"compat_overlay_theme", ConfigFieldType::kEnum, "blackwall", 0, 0, kAllowedOverlayThemes, "overlay palette preset"},
         {"compat_ultrawide", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
-        {"compat_skip_intro", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
-        {"compat_fast_startup", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_hide_pipeline_banner", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
         {"compat_perf_overlay", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
         {"compat_game_language", ConfigFieldType::kString, "auto", 0, 0, kAllowedGameLanguages, "auto or locale tag"},
         {"compat_upscaler", ConfigFieldType::kEnum, "off", 0, 0, kAllowedUpscalers, "off, dlss, fsr, or xess"},
         {"compat_upscaler_mode", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedUpscalerModes, "upscaler quality mode"},
+        {"compat_rr_mode", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedUpscalerModes, "ray reconstruction scale mode"},
         {"compat_dlss_preset", ConfigFieldType::kEnum, "default", 0, 0, kAllowedDlssPresets, "default or A..M"},
         {"compat_rr_preset", ConfigFieldType::kEnum, "default", 0, 0, kAllowedDlssPresets, "default or A..M"},
         {"compat_dlss_int8", ConfigFieldType::kEnum, "off", 0, 0, kAllowedDlssInt8, "DLSS INT8 mode"},
@@ -233,8 +256,17 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
         {"compat_frame_generation", ConfigFieldType::kEnum, "off", 0, 0, kAllowedFrameGen, "off, 2x, 3x, or 4x"},
         {"compat_frame_generator", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedFrameGenImpl, "auto, dlss, fsr, or xess"},
         {"compat_reflex", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedReflex, "auto, off, on, or boost"},
+        {"compat_frame_warp", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
+        {"compat_frame_warp_reach", ConfigFieldType::kEnum, "1.9", 0, 0, kAllowedFrameWarpReach, "degrees"},
         {"compat_ray_reconstruction", ConfigFieldType::kEnum, "off", 0, 0, kAllowedRr, "off, on, or force on"},
         {"compat_max_rt", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
+        {"compat_neural_rendering", ConfigFieldType::kEnum, "off", 0, 0, kAllowedRr, "off, on, or force on"},
+        {"compat_nr_scale", ConfigFieldType::kEnum, "100%", 0, 0, kAllowedNrScales, "percentage"},
+        {"compat_nr_intensity", ConfigFieldType::kEnum, "100%", 0, 0, kAllowedNrLevels, "percentage"},
+        {"compat_nr_structure", ConfigFieldType::kEnum, "100%", 0, 0, kAllowedNrLevels, "percentage"},
+        {"compat_nr_tone", ConfigFieldType::kEnum, "0%", 0, 0, kAllowedNrLevels, "percentage"},
+        {"compat_nr_skin", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedNrSkin, "auto or percentage"},
+        {"compat_exposure", ConfigFieldType::kEnum, "0.0", 0, 0, kAllowedExposure, "EV offset"},
         {"compat_texture_detail", ConfigFieldType::kEnum, "full", 0, 0, kAllowedTexDetail, "full, 1 level down, or 2 levels down"},
         {"compat_aniso_16", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
         {"compat_full_reflections", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
@@ -251,31 +283,61 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
         {"compat_weather_fix", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_shadow_fix", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
         {"compat_amd_foliage_fix", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
-        {"compat_rdna2_shadow_fix", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
-        {"compat_fog_filter", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_steady_light", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
-        {"compat_rt_far_objects", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
         {"compat_first_person", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
+        {"compat_first_person_fov", ConfigFieldType::kInt, "0", 0, 120, nullptr, "0 (default) or 70..120"},
+        {"compat_scaling_mode", ConfigFieldType::kString, "auto", 0, 0, nullptr, "auto or fraction"},
+        {"compat_taa", ConfigFieldType::kString, "auto", 0, 0, nullptr, "auto, 0, 1, or 2"},
+        {"compat_allow_taa_off", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_motion_blur", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_motion_blur_limit", ConfigFieldType::kString, "auto", 0, 0, nullptr, "auto or value"},
+        {"compat_motion_blur_scale", ConfigFieldType::kString, "auto", 0, 0, nullptr, "auto or value"},
+        {"compat_sync_interval", ConfigFieldType::kInt, "0", 0, 4, nullptr, "0 (default) or 1..4"},
+        {"compat_tree_tessellation", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_async_compute", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_large_pages", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
+        {"compat_subrender_workers", ConfigFieldType::kInt, "0", 0, 8, nullptr, "0 (auto) or 5..8"},
+        {"compat_lazy_pipelines", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_prepare_mode", ConfigFieldType::kEnum, "full", 0, 0, kAllowedPrepareMode, "full, balanced, or fast"},
+        {"compat_dred", ConfigFieldType::kEnum, "off", 0, 0, kAllowedDred, "off, 1, or hw"},
+        {"compat_mip_bias", ConfigFieldType::kString, "", 0, 0, nullptr, "empty (auto) or float bias"},
+        {"compat_no_mods", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
         {"compat_cache_max_gb", ConfigFieldType::kInt, "0", 0, 200, nullptr, "integer in [0, 200]"},
         {"compat_stream_budget_mb", ConfigFieldType::kInt, "0", 0, 65536, nullptr, "integer in [0, 65536]"},
         {"compat_card_budget_mb", ConfigFieldType::kInt, "0", 0, 65536, nullptr, "integer in [0, 65536]"},
         {"compat_kept_mips_mb", ConfigFieldType::kInt, "0", 0, 16384, nullptr, "integer in [0, 16384]"},
         {"compat_dstorage_cache_gb", ConfigFieldType::kInt, "0", 0, 200, nullptr, "integer in [0, 200]"},
         {"compat_audio_headphones", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedHeadphones, "auto, 1, or 0"},
+        {"compat_audio_buffer_ms", ConfigFieldType::kInt, "0", 0, 200, nullptr, "0 (auto) or 10..200"},
+        {"compat_audio_mmcss", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_mnk", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_bindings_path", ConfigFieldType::kPath, "", 0, 0, nullptr, "optional bindings.ini path"},
         {"compat_ds_haptics", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_ds_triggers", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_ds_trigger_strength", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriggerStrength, "auto, strong, medium, weak, or off"},
+        {"compat_ds_trigger_rumble", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_ds_sdl", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_ds_touchpad", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_ds_speaker", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedDsSpeaker, "auto, off, police, or all"},
+        {"compat_ds_bt_speaker", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_ds_police_radio", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_ds_speaker_gain_db", ConfigFieldType::kInt, "0", -12, 12, nullptr, "dB in [-12, 12]"},
         {"compat_ds_lightbar", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedLightbar, "auto, dynamic, or off"},
         {"compat_ds_ps5_feel", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_xbox_led", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedLightbar, "auto, dynamic, or off"},
-        {"compat_xbox_triggers", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_achievements", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_achievement_toasts", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_mods_dir", ConfigFieldType::kPath, "", 0, 0, nullptr, "empty or absolute mods directory"},
+        {"compat_fsr_path", ConfigFieldType::kPath, "", 0, 0, nullptr, "optional FSR runtime folder"},
+        {"compat_xess_path", ConfigFieldType::kPath, "", 0, 0, nullptr, "optional XeSS runtime folder"},
+        {"compat_dlss_path", ConfigFieldType::kPath, "", 0, 0, nullptr, "optional DLSS runtime folder"},
+        {"compat_mfg_unlocker", ConfigFieldType::kPath, "", 0, 0, nullptr, "optional MFG unlocker DLL"},
+        {"compat_shader_replace", ConfigFieldType::kPath, "", 0, 0, nullptr, "optional shader replacements folder"},
+        {"compat_custom_env", ConfigFieldType::kString, "", 0, 0, nullptr, "semicolon-separated BWCOMPAT_* pairs"},
+        {"compat_ui_scale", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedUiScale, "launcher UI scale"},
+        {"compat_auto_minimize", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
+        {"compat_remember_window", ConfigFieldType::kBool, "true", 0, 1, nullptr, "boolean"},
+        {"compat_engine_overrides", ConfigFieldType::kString, "", 0, 0, nullptr, "key/value map for [untested] settings.ini"},
     };
     return kTable;
 }
@@ -556,9 +618,16 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
     read_enum("compat_hdr", kAllowedHdr, "off", cfg.compat_hdr);
     read_clamped_int("compat_hdr_paper_white", 0, 0, 500, cfg.compat_hdr_paper_white);
     read_clamped_int("compat_hdr_peak_nits", 0, 0, 4000, cfg.compat_hdr_peak_nits);
+    read_clamped_int("compat_hdr_black_level", -1, -1, 100, cfg.compat_hdr_black_level);
+    read_clamped_int("compat_hdr_brightness", -1, -1, 100, cfg.compat_hdr_brightness);
+    read_clamped_int("compat_gamma", -1, -1, 30, cfg.compat_gamma);
+    read_enum("compat_smooth_frame_pacing", kAllowedTriState, "auto", cfg.compat_smooth_frame_pacing);
+    read_enum("compat_perf_alerts", kAllowedPerfAlerts, "auto", cfg.compat_perf_alerts);
+    read_enum("compat_panel_scale", kAllowedPanelScales, "auto", cfg.compat_panel_scale);
+    read_enum("compat_panel_opacity", kAllowedPanelOpacities, "auto", cfg.compat_panel_opacity);
+    read_enum("compat_panel_corner", kAllowedPanelCorners, "auto", cfg.compat_panel_corner);
+    read_enum("compat_overlay_theme", kAllowedOverlayThemes, "blackwall", cfg.compat_overlay_theme);
     read_bool("compat_ultrawide", false, cfg.compat_ultrawide);
-    read_enum("compat_skip_intro", kAllowedTriState, "auto", cfg.compat_skip_intro);
-    read_enum("compat_fast_startup", kAllowedTriState, "auto", cfg.compat_fast_startup);
     read_bool("compat_hide_pipeline_banner", false, cfg.compat_hide_pipeline_banner);
     read_bool("compat_perf_overlay", false, cfg.compat_perf_overlay);
     read_string("compat_game_language", cfg.compat_game_language);
@@ -566,6 +635,7 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
 
     read_enum("compat_upscaler", kAllowedUpscalers, "off", cfg.compat_upscaler);
     read_enum("compat_upscaler_mode", kAllowedUpscalerModes, "auto", cfg.compat_upscaler_mode);
+    read_enum("compat_rr_mode", kAllowedUpscalerModes, "auto", cfg.compat_rr_mode);
     read_enum("compat_dlss_preset", kAllowedDlssPresets, "default", cfg.compat_dlss_preset);
     read_enum("compat_rr_preset", kAllowedDlssPresets, "default", cfg.compat_rr_preset);
     read_enum("compat_dlss_int8", kAllowedDlssInt8, "off", cfg.compat_dlss_int8);
@@ -575,8 +645,17 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
     read_enum("compat_frame_generation", kAllowedFrameGen, "off", cfg.compat_frame_generation);
     read_enum("compat_frame_generator", kAllowedFrameGenImpl, "auto", cfg.compat_frame_generator);
     read_enum("compat_reflex", kAllowedReflex, "auto", cfg.compat_reflex);
+    read_bool("compat_frame_warp", false, cfg.compat_frame_warp);
+    read_enum("compat_frame_warp_reach", kAllowedFrameWarpReach, "1.9", cfg.compat_frame_warp_reach);
     read_enum("compat_ray_reconstruction", kAllowedRr, "off", cfg.compat_ray_reconstruction);
     read_bool("compat_max_rt", false, cfg.compat_max_rt);
+    read_enum("compat_neural_rendering", kAllowedRr, "off", cfg.compat_neural_rendering);
+    read_enum("compat_nr_scale", kAllowedNrScales, "100%", cfg.compat_nr_scale);
+    read_enum("compat_nr_intensity", kAllowedNrLevels, "100%", cfg.compat_nr_intensity);
+    read_enum("compat_nr_structure", kAllowedNrLevels, "100%", cfg.compat_nr_structure);
+    read_enum("compat_nr_tone", kAllowedNrLevels, "0%", cfg.compat_nr_tone);
+    read_enum("compat_nr_skin", kAllowedNrSkin, "auto", cfg.compat_nr_skin);
+    read_enum("compat_exposure", kAllowedExposure, "0.0", cfg.compat_exposure);
 
     read_enum("compat_texture_detail", kAllowedTexDetail, "full", cfg.compat_texture_detail);
     read_bool("compat_aniso_16", false, cfg.compat_aniso_16);
@@ -594,32 +673,72 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
     read_enum("compat_weather_fix", kAllowedTriState, "auto", cfg.compat_weather_fix);
     read_bool("compat_shadow_fix", false, cfg.compat_shadow_fix);
     read_bool("compat_amd_foliage_fix", false, cfg.compat_amd_foliage_fix);
-    read_enum("compat_rdna2_shadow_fix", kAllowedTriState, "auto", cfg.compat_rdna2_shadow_fix);
-    read_enum("compat_fog_filter", kAllowedTriState, "auto", cfg.compat_fog_filter);
     read_bool("compat_steady_light", false, cfg.compat_steady_light);
-    read_bool("compat_rt_far_objects", false, cfg.compat_rt_far_objects);
     read_bool("compat_first_person", false, cfg.compat_first_person);
+    read_clamped_int("compat_first_person_fov", 0, 0, 120, cfg.compat_first_person_fov);
+    read_string("compat_scaling_mode", cfg.compat_scaling_mode);
+    if (cfg.compat_scaling_mode.empty()) cfg.compat_scaling_mode = "auto";
+    read_string("compat_taa", cfg.compat_taa);
+    if (cfg.compat_taa.empty()) cfg.compat_taa = "auto";
+    read_enum("compat_allow_taa_off", kAllowedTriState, "auto", cfg.compat_allow_taa_off);
+    read_enum("compat_motion_blur", kAllowedTriState, "auto", cfg.compat_motion_blur);
+    read_string("compat_motion_blur_limit", cfg.compat_motion_blur_limit);
+    if (cfg.compat_motion_blur_limit.empty()) cfg.compat_motion_blur_limit = "auto";
+    read_string("compat_motion_blur_scale", cfg.compat_motion_blur_scale);
+    if (cfg.compat_motion_blur_scale.empty()) cfg.compat_motion_blur_scale = "auto";
+    read_clamped_int("compat_sync_interval", 0, 0, 4, cfg.compat_sync_interval);
+    read_enum("compat_tree_tessellation", kAllowedTriState, "auto", cfg.compat_tree_tessellation);
 
     read_enum("compat_async_compute", kAllowedTriState, "auto", cfg.compat_async_compute);
     read_bool("compat_large_pages", false, cfg.compat_large_pages);
+    read_clamped_int("compat_subrender_workers", 0, 0, 8, cfg.compat_subrender_workers);
+    read_enum("compat_lazy_pipelines", kAllowedTriState, "auto", cfg.compat_lazy_pipelines);
+    read_enum("compat_prepare_mode", kAllowedPrepareMode, "full", cfg.compat_prepare_mode);
+    read_enum("compat_dred", kAllowedDred, "off", cfg.compat_dred);
+    read_string("compat_mip_bias", cfg.compat_mip_bias);
+    read_bool("compat_no_mods", false, cfg.compat_no_mods);
     read_clamped_int("compat_cache_max_gb", 0, 0, 200, cfg.compat_cache_max_gb);
     read_clamped_int("compat_stream_budget_mb", 0, 0, 65536, cfg.compat_stream_budget_mb);
     read_clamped_int("compat_card_budget_mb", 0, 0, 65536, cfg.compat_card_budget_mb);
     read_clamped_int("compat_kept_mips_mb", 0, 0, 16384, cfg.compat_kept_mips_mb);
     read_clamped_int("compat_dstorage_cache_gb", 0, 0, 200, cfg.compat_dstorage_cache_gb);
     read_enum("compat_audio_headphones", kAllowedHeadphones, "auto", cfg.compat_audio_headphones);
+    read_clamped_int("compat_audio_buffer_ms", 0, 0, 200, cfg.compat_audio_buffer_ms);
+    read_enum("compat_audio_mmcss", kAllowedTriState, "auto", cfg.compat_audio_mmcss);
     read_enum("compat_mnk", kAllowedTriState, "auto", cfg.compat_mnk);
+    read_string("compat_bindings_path", cfg.compat_bindings_path);
     read_enum("compat_ds_haptics", kAllowedTriState, "auto", cfg.compat_ds_haptics);
     read_enum("compat_ds_triggers", kAllowedTriState, "auto", cfg.compat_ds_triggers);
+    read_enum("compat_ds_trigger_strength", kAllowedTriggerStrength, "auto", cfg.compat_ds_trigger_strength);
+    read_enum("compat_ds_trigger_rumble", kAllowedTriState, "auto", cfg.compat_ds_trigger_rumble);
+    read_enum("compat_ds_sdl", kAllowedTriState, "auto", cfg.compat_ds_sdl);
     read_enum("compat_ds_touchpad", kAllowedTriState, "auto", cfg.compat_ds_touchpad);
     read_enum("compat_ds_speaker", kAllowedDsSpeaker, "auto", cfg.compat_ds_speaker);
+    read_enum("compat_ds_bt_speaker", kAllowedTriState, "auto", cfg.compat_ds_bt_speaker);
+    read_enum("compat_ds_police_radio", kAllowedTriState, "auto", cfg.compat_ds_police_radio);
+    read_clamped_int("compat_ds_speaker_gain_db", 0, -12, 12, cfg.compat_ds_speaker_gain_db);
     read_enum("compat_ds_lightbar", kAllowedLightbar, "auto", cfg.compat_ds_lightbar);
     read_enum("compat_ds_ps5_feel", kAllowedTriState, "auto", cfg.compat_ds_ps5_feel);
     read_enum("compat_xbox_led", kAllowedLightbar, "auto", cfg.compat_xbox_led);
-    read_enum("compat_xbox_triggers", kAllowedTriState, "auto", cfg.compat_xbox_triggers);
     read_enum("compat_achievements", kAllowedTriState, "auto", cfg.compat_achievements);
     read_enum("compat_achievement_toasts", kAllowedTriState, "auto", cfg.compat_achievement_toasts);
     read_string("compat_mods_dir", cfg.compat_mods_dir);
+    read_string("compat_fsr_path", cfg.compat_fsr_path);
+    read_string("compat_xess_path", cfg.compat_xess_path);
+    read_string("compat_dlss_path", cfg.compat_dlss_path);
+    read_string("compat_mfg_unlocker", cfg.compat_mfg_unlocker);
+    read_string("compat_shader_replace", cfg.compat_shader_replace);
+    read_string("compat_custom_env", cfg.compat_custom_env);
+    read_enum("compat_ui_scale", kAllowedUiScale, "auto", cfg.compat_ui_scale);
+    read_bool("compat_auto_minimize", false, cfg.compat_auto_minimize);
+    read_bool("compat_remember_window", true, cfg.compat_remember_window);
+    if (const json::Value* ov = root.Find("compat_engine_overrides"); ov != nullptr && ov->IsObject()) {
+        for (const auto& kv : ov->object_val) {
+            if (kv.second.IsString() && !kv.first.empty()) {
+                cfg.compat_engine_overrides.emplace_back(kv.first, kv.second.string_val);
+            }
+        }
+    }
 
     // LC-1: Preserve unknown keys in memory.
     for (const auto& kv : root.object_val) {
@@ -664,14 +783,22 @@ std::string SerializeConfig(const LauncherConfig& cfg) {
     obj.Set("compat_hdr", json::Value::MakeString(cfg.compat_hdr));
     obj.Set("compat_hdr_paper_white", json::Value::MakeInt(cfg.compat_hdr_paper_white));
     obj.Set("compat_hdr_peak_nits", json::Value::MakeInt(cfg.compat_hdr_peak_nits));
+    obj.Set("compat_hdr_black_level", json::Value::MakeInt(cfg.compat_hdr_black_level));
+    obj.Set("compat_hdr_brightness", json::Value::MakeInt(cfg.compat_hdr_brightness));
+    obj.Set("compat_gamma", json::Value::MakeInt(cfg.compat_gamma));
+    obj.Set("compat_smooth_frame_pacing", json::Value::MakeString(cfg.compat_smooth_frame_pacing));
+    obj.Set("compat_perf_alerts", json::Value::MakeString(cfg.compat_perf_alerts));
+    obj.Set("compat_panel_scale", json::Value::MakeString(cfg.compat_panel_scale));
+    obj.Set("compat_panel_opacity", json::Value::MakeString(cfg.compat_panel_opacity));
+    obj.Set("compat_panel_corner", json::Value::MakeString(cfg.compat_panel_corner));
+    obj.Set("compat_overlay_theme", json::Value::MakeString(cfg.compat_overlay_theme));
     obj.Set("compat_ultrawide", json::Value::MakeBool(cfg.compat_ultrawide));
-    obj.Set("compat_skip_intro", json::Value::MakeString(cfg.compat_skip_intro));
-    obj.Set("compat_fast_startup", json::Value::MakeString(cfg.compat_fast_startup));
     obj.Set("compat_hide_pipeline_banner", json::Value::MakeBool(cfg.compat_hide_pipeline_banner));
     obj.Set("compat_perf_overlay", json::Value::MakeBool(cfg.compat_perf_overlay));
     obj.Set("compat_game_language", json::Value::MakeString(cfg.compat_game_language));
     obj.Set("compat_upscaler", json::Value::MakeString(cfg.compat_upscaler));
     obj.Set("compat_upscaler_mode", json::Value::MakeString(cfg.compat_upscaler_mode));
+    obj.Set("compat_rr_mode", json::Value::MakeString(cfg.compat_rr_mode));
     obj.Set("compat_dlss_preset", json::Value::MakeString(cfg.compat_dlss_preset));
     obj.Set("compat_rr_preset", json::Value::MakeString(cfg.compat_rr_preset));
     obj.Set("compat_dlss_int8", json::Value::MakeString(cfg.compat_dlss_int8));
@@ -681,8 +808,17 @@ std::string SerializeConfig(const LauncherConfig& cfg) {
     obj.Set("compat_frame_generation", json::Value::MakeString(cfg.compat_frame_generation));
     obj.Set("compat_frame_generator", json::Value::MakeString(cfg.compat_frame_generator));
     obj.Set("compat_reflex", json::Value::MakeString(cfg.compat_reflex));
+    obj.Set("compat_frame_warp", json::Value::MakeBool(cfg.compat_frame_warp));
+    obj.Set("compat_frame_warp_reach", json::Value::MakeString(cfg.compat_frame_warp_reach));
     obj.Set("compat_ray_reconstruction", json::Value::MakeString(cfg.compat_ray_reconstruction));
     obj.Set("compat_max_rt", json::Value::MakeBool(cfg.compat_max_rt));
+    obj.Set("compat_neural_rendering", json::Value::MakeString(cfg.compat_neural_rendering));
+    obj.Set("compat_nr_scale", json::Value::MakeString(cfg.compat_nr_scale));
+    obj.Set("compat_nr_intensity", json::Value::MakeString(cfg.compat_nr_intensity));
+    obj.Set("compat_nr_structure", json::Value::MakeString(cfg.compat_nr_structure));
+    obj.Set("compat_nr_tone", json::Value::MakeString(cfg.compat_nr_tone));
+    obj.Set("compat_nr_skin", json::Value::MakeString(cfg.compat_nr_skin));
+    obj.Set("compat_exposure", json::Value::MakeString(cfg.compat_exposure));
     obj.Set("compat_texture_detail", json::Value::MakeString(cfg.compat_texture_detail));
     obj.Set("compat_aniso_16", json::Value::MakeBool(cfg.compat_aniso_16));
     obj.Set("compat_full_reflections", json::Value::MakeBool(cfg.compat_full_reflections));
@@ -699,31 +835,67 @@ std::string SerializeConfig(const LauncherConfig& cfg) {
     obj.Set("compat_weather_fix", json::Value::MakeString(cfg.compat_weather_fix));
     obj.Set("compat_shadow_fix", json::Value::MakeBool(cfg.compat_shadow_fix));
     obj.Set("compat_amd_foliage_fix", json::Value::MakeBool(cfg.compat_amd_foliage_fix));
-    obj.Set("compat_rdna2_shadow_fix", json::Value::MakeString(cfg.compat_rdna2_shadow_fix));
-    obj.Set("compat_fog_filter", json::Value::MakeString(cfg.compat_fog_filter));
     obj.Set("compat_steady_light", json::Value::MakeBool(cfg.compat_steady_light));
-    obj.Set("compat_rt_far_objects", json::Value::MakeBool(cfg.compat_rt_far_objects));
     obj.Set("compat_first_person", json::Value::MakeBool(cfg.compat_first_person));
+    obj.Set("compat_first_person_fov", json::Value::MakeInt(cfg.compat_first_person_fov));
+    obj.Set("compat_scaling_mode", json::Value::MakeString(cfg.compat_scaling_mode));
+    obj.Set("compat_taa", json::Value::MakeString(cfg.compat_taa));
+    obj.Set("compat_allow_taa_off", json::Value::MakeString(cfg.compat_allow_taa_off));
+    obj.Set("compat_motion_blur", json::Value::MakeString(cfg.compat_motion_blur));
+    obj.Set("compat_motion_blur_limit", json::Value::MakeString(cfg.compat_motion_blur_limit));
+    obj.Set("compat_motion_blur_scale", json::Value::MakeString(cfg.compat_motion_blur_scale));
+    obj.Set("compat_sync_interval", json::Value::MakeInt(cfg.compat_sync_interval));
+    obj.Set("compat_tree_tessellation", json::Value::MakeString(cfg.compat_tree_tessellation));
     obj.Set("compat_async_compute", json::Value::MakeString(cfg.compat_async_compute));
     obj.Set("compat_large_pages", json::Value::MakeBool(cfg.compat_large_pages));
+    obj.Set("compat_subrender_workers", json::Value::MakeInt(cfg.compat_subrender_workers));
+    obj.Set("compat_lazy_pipelines", json::Value::MakeString(cfg.compat_lazy_pipelines));
+    obj.Set("compat_prepare_mode", json::Value::MakeString(cfg.compat_prepare_mode));
+    obj.Set("compat_dred", json::Value::MakeString(cfg.compat_dred));
+    obj.Set("compat_mip_bias", json::Value::MakeString(cfg.compat_mip_bias));
+    obj.Set("compat_no_mods", json::Value::MakeBool(cfg.compat_no_mods));
     obj.Set("compat_cache_max_gb", json::Value::MakeInt(cfg.compat_cache_max_gb));
     obj.Set("compat_stream_budget_mb", json::Value::MakeInt(cfg.compat_stream_budget_mb));
     obj.Set("compat_card_budget_mb", json::Value::MakeInt(cfg.compat_card_budget_mb));
     obj.Set("compat_kept_mips_mb", json::Value::MakeInt(cfg.compat_kept_mips_mb));
     obj.Set("compat_dstorage_cache_gb", json::Value::MakeInt(cfg.compat_dstorage_cache_gb));
     obj.Set("compat_audio_headphones", json::Value::MakeString(cfg.compat_audio_headphones));
+    obj.Set("compat_audio_buffer_ms", json::Value::MakeInt(cfg.compat_audio_buffer_ms));
+    obj.Set("compat_audio_mmcss", json::Value::MakeString(cfg.compat_audio_mmcss));
     obj.Set("compat_mnk", json::Value::MakeString(cfg.compat_mnk));
+    obj.Set("compat_bindings_path", json::Value::MakeString(cfg.compat_bindings_path));
     obj.Set("compat_ds_haptics", json::Value::MakeString(cfg.compat_ds_haptics));
     obj.Set("compat_ds_triggers", json::Value::MakeString(cfg.compat_ds_triggers));
+    obj.Set("compat_ds_trigger_strength", json::Value::MakeString(cfg.compat_ds_trigger_strength));
+    obj.Set("compat_ds_trigger_rumble", json::Value::MakeString(cfg.compat_ds_trigger_rumble));
+    obj.Set("compat_ds_sdl", json::Value::MakeString(cfg.compat_ds_sdl));
     obj.Set("compat_ds_touchpad", json::Value::MakeString(cfg.compat_ds_touchpad));
     obj.Set("compat_ds_speaker", json::Value::MakeString(cfg.compat_ds_speaker));
+    obj.Set("compat_ds_bt_speaker", json::Value::MakeString(cfg.compat_ds_bt_speaker));
+    obj.Set("compat_ds_police_radio", json::Value::MakeString(cfg.compat_ds_police_radio));
+    obj.Set("compat_ds_speaker_gain_db", json::Value::MakeInt(cfg.compat_ds_speaker_gain_db));
     obj.Set("compat_ds_lightbar", json::Value::MakeString(cfg.compat_ds_lightbar));
     obj.Set("compat_ds_ps5_feel", json::Value::MakeString(cfg.compat_ds_ps5_feel));
     obj.Set("compat_xbox_led", json::Value::MakeString(cfg.compat_xbox_led));
-    obj.Set("compat_xbox_triggers", json::Value::MakeString(cfg.compat_xbox_triggers));
     obj.Set("compat_achievements", json::Value::MakeString(cfg.compat_achievements));
     obj.Set("compat_achievement_toasts", json::Value::MakeString(cfg.compat_achievement_toasts));
     obj.Set("compat_mods_dir", json::Value::MakeString(cfg.compat_mods_dir));
+    obj.Set("compat_fsr_path", json::Value::MakeString(cfg.compat_fsr_path));
+    obj.Set("compat_xess_path", json::Value::MakeString(cfg.compat_xess_path));
+    obj.Set("compat_dlss_path", json::Value::MakeString(cfg.compat_dlss_path));
+    obj.Set("compat_mfg_unlocker", json::Value::MakeString(cfg.compat_mfg_unlocker));
+    obj.Set("compat_shader_replace", json::Value::MakeString(cfg.compat_shader_replace));
+    obj.Set("compat_custom_env", json::Value::MakeString(cfg.compat_custom_env));
+    obj.Set("compat_ui_scale", json::Value::MakeString(cfg.compat_ui_scale));
+    obj.Set("compat_auto_minimize", json::Value::MakeBool(cfg.compat_auto_minimize));
+    obj.Set("compat_remember_window", json::Value::MakeBool(cfg.compat_remember_window));
+    if (!cfg.compat_engine_overrides.empty()) {
+        json::Value ov = json::Value::MakeObject();
+        for (const auto& [k, v] : cfg.compat_engine_overrides) {
+            ov.Set(k, json::Value::MakeString(v));
+        }
+        obj.Set("compat_engine_overrides", std::move(ov));
+    }
     for (const auto& kv : cfg.unknown_fields) {
         if (!IsKnownSchemaKey(kv.first)) {
             obj.Set(kv.first, kv.second);
@@ -1127,7 +1299,6 @@ void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id) {
         cfg.compat_texture_detail = "full";
         cfg.compat_aniso_16 = true;
         cfg.compat_full_reflections = true;
-        cfg.compat_rt_far_objects = true;
         cfg.compat_draw_scale = "125%";
         cfg.compat_crowd_density = "125%";
         cfg.compat_traffic_density = "125%";
@@ -1175,6 +1346,7 @@ void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id) {
         cfg.compat_frame_generator = "dlss";
         cfg.compat_reflex = "on";
         cfg.compat_async_compute = "off";
+        cfg.compat_engine_overrides = GetProDetailOverrides();
         cfg.frame_cap = 60;
     } else if (preset_id == "default") {
         LauncherConfig def;
@@ -1199,10 +1371,9 @@ void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id) {
         cfg.compat_async_compute = def.compat_async_compute;
         cfg.compat_shadow_fix = def.compat_shadow_fix;
         cfg.compat_amd_foliage_fix = def.compat_amd_foliage_fix;
-        cfg.compat_rdna2_shadow_fix = def.compat_rdna2_shadow_fix;
-        cfg.compat_fog_filter = def.compat_fog_filter;
         cfg.compat_steady_light = def.compat_steady_light;
-        cfg.compat_rt_far_objects = def.compat_rt_far_objects;
+        cfg.compat_tree_tessellation = def.compat_tree_tessellation;
+        cfg.compat_engine_overrides.clear();
         cfg.frame_cap = def.frame_cap;
     }
 }
@@ -1242,7 +1413,6 @@ double EstimateCompatVramGib(const LauncherConfig& cfg) {
     else if (cfg.compat_texture_detail == "2 levels down") gb -= 1.6;
     if (cfg.compat_max_rt) gb += 0.7;
     if (cfg.compat_full_reflections) gb += 0.4;
-    if (cfg.compat_rt_far_objects) gb += 0.3;
     if (cfg.compat_ray_reconstruction != "off") gb += 0.4;
     if (cfg.compat_frame_generation == "2x") gb += 0.5;
     else if (cfg.compat_frame_generation == "3x" || cfg.compat_frame_generation == "4x") gb += 0.8;
@@ -1263,14 +1433,22 @@ int CountNonDefaultCompatSettings(const LauncherConfig& cfg) {
     if (cfg.compat_hdr != d.compat_hdr) ++n;
     if (cfg.compat_hdr_paper_white != d.compat_hdr_paper_white) ++n;
     if (cfg.compat_hdr_peak_nits != d.compat_hdr_peak_nits) ++n;
+    if (cfg.compat_hdr_black_level != d.compat_hdr_black_level) ++n;
+    if (cfg.compat_hdr_brightness != d.compat_hdr_brightness) ++n;
+    if (cfg.compat_gamma != d.compat_gamma) ++n;
+    if (cfg.compat_smooth_frame_pacing != d.compat_smooth_frame_pacing) ++n;
+    if (cfg.compat_perf_alerts != d.compat_perf_alerts) ++n;
+    if (cfg.compat_panel_scale != d.compat_panel_scale) ++n;
+    if (cfg.compat_panel_opacity != d.compat_panel_opacity) ++n;
+    if (cfg.compat_panel_corner != d.compat_panel_corner) ++n;
+    if (cfg.compat_overlay_theme != d.compat_overlay_theme) ++n;
     if (cfg.compat_ultrawide != d.compat_ultrawide) ++n;
-    if (cfg.compat_skip_intro != d.compat_skip_intro) ++n;
-    if (cfg.compat_fast_startup != d.compat_fast_startup) ++n;
     if (cfg.compat_hide_pipeline_banner != d.compat_hide_pipeline_banner) ++n;
     if (cfg.compat_perf_overlay != d.compat_perf_overlay) ++n;
     if (cfg.compat_game_language != d.compat_game_language) ++n;
     if (cfg.compat_upscaler != d.compat_upscaler) ++n;
     if (cfg.compat_upscaler_mode != d.compat_upscaler_mode) ++n;
+    if (cfg.compat_rr_mode != d.compat_rr_mode) ++n;
     if (cfg.compat_dlss_preset != d.compat_dlss_preset) ++n;
     if (cfg.compat_rr_preset != d.compat_rr_preset) ++n;
     if (cfg.compat_dlss_int8 != d.compat_dlss_int8) ++n;
@@ -1280,8 +1458,17 @@ int CountNonDefaultCompatSettings(const LauncherConfig& cfg) {
     if (cfg.compat_frame_generation != d.compat_frame_generation) ++n;
     if (cfg.compat_frame_generator != d.compat_frame_generator) ++n;
     if (cfg.compat_reflex != d.compat_reflex) ++n;
+    if (cfg.compat_frame_warp != d.compat_frame_warp) ++n;
+    if (cfg.compat_frame_warp_reach != d.compat_frame_warp_reach) ++n;
     if (cfg.compat_ray_reconstruction != d.compat_ray_reconstruction) ++n;
     if (cfg.compat_max_rt != d.compat_max_rt) ++n;
+    if (cfg.compat_neural_rendering != d.compat_neural_rendering) ++n;
+    if (cfg.compat_nr_scale != d.compat_nr_scale) ++n;
+    if (cfg.compat_nr_intensity != d.compat_nr_intensity) ++n;
+    if (cfg.compat_nr_structure != d.compat_nr_structure) ++n;
+    if (cfg.compat_nr_tone != d.compat_nr_tone) ++n;
+    if (cfg.compat_nr_skin != d.compat_nr_skin) ++n;
+    if (cfg.compat_exposure != d.compat_exposure) ++n;
     if (cfg.compat_texture_detail != d.compat_texture_detail) ++n;
     if (cfg.compat_aniso_16 != d.compat_aniso_16) ++n;
     if (cfg.compat_full_reflections != d.compat_full_reflections) ++n;
@@ -1298,31 +1485,58 @@ int CountNonDefaultCompatSettings(const LauncherConfig& cfg) {
     if (cfg.compat_weather_fix != d.compat_weather_fix) ++n;
     if (cfg.compat_shadow_fix != d.compat_shadow_fix) ++n;
     if (cfg.compat_amd_foliage_fix != d.compat_amd_foliage_fix) ++n;
-    if (cfg.compat_rdna2_shadow_fix != d.compat_rdna2_shadow_fix) ++n;
-    if (cfg.compat_fog_filter != d.compat_fog_filter) ++n;
     if (cfg.compat_steady_light != d.compat_steady_light) ++n;
-    if (cfg.compat_rt_far_objects != d.compat_rt_far_objects) ++n;
     if (cfg.compat_first_person != d.compat_first_person) ++n;
+    if (cfg.compat_first_person_fov != d.compat_first_person_fov) ++n;
+    if (cfg.compat_scaling_mode != d.compat_scaling_mode) ++n;
+    if (cfg.compat_taa != d.compat_taa) ++n;
+    if (cfg.compat_allow_taa_off != d.compat_allow_taa_off) ++n;
+    if (cfg.compat_motion_blur != d.compat_motion_blur) ++n;
+    if (cfg.compat_motion_blur_limit != d.compat_motion_blur_limit) ++n;
+    if (cfg.compat_motion_blur_scale != d.compat_motion_blur_scale) ++n;
+    if (cfg.compat_sync_interval != d.compat_sync_interval) ++n;
+    if (cfg.compat_tree_tessellation != d.compat_tree_tessellation) ++n;
     if (cfg.compat_async_compute != d.compat_async_compute) ++n;
     if (cfg.compat_large_pages != d.compat_large_pages) ++n;
+    if (cfg.compat_subrender_workers != d.compat_subrender_workers) ++n;
+    if (cfg.compat_lazy_pipelines != d.compat_lazy_pipelines) ++n;
+    if (cfg.compat_prepare_mode != d.compat_prepare_mode) ++n;
+    if (cfg.compat_dred != d.compat_dred) ++n;
+    if (!cfg.compat_mip_bias.empty()) ++n;
+    if (cfg.compat_no_mods) ++n;
     if (cfg.compat_cache_max_gb != d.compat_cache_max_gb) ++n;
     if (cfg.compat_stream_budget_mb != d.compat_stream_budget_mb) ++n;
     if (cfg.compat_card_budget_mb != d.compat_card_budget_mb) ++n;
     if (cfg.compat_kept_mips_mb != d.compat_kept_mips_mb) ++n;
     if (cfg.compat_dstorage_cache_gb != d.compat_dstorage_cache_gb) ++n;
     if (cfg.compat_audio_headphones != d.compat_audio_headphones) ++n;
+    if (cfg.compat_audio_buffer_ms != d.compat_audio_buffer_ms) ++n;
+    if (cfg.compat_audio_mmcss != d.compat_audio_mmcss) ++n;
     if (cfg.compat_mnk != d.compat_mnk) ++n;
+    if (!cfg.compat_bindings_path.empty()) ++n;
     if (cfg.compat_ds_haptics != d.compat_ds_haptics) ++n;
     if (cfg.compat_ds_triggers != d.compat_ds_triggers) ++n;
+    if (cfg.compat_ds_trigger_strength != d.compat_ds_trigger_strength) ++n;
+    if (cfg.compat_ds_trigger_rumble != d.compat_ds_trigger_rumble) ++n;
+    if (cfg.compat_ds_sdl != d.compat_ds_sdl) ++n;
     if (cfg.compat_ds_touchpad != d.compat_ds_touchpad) ++n;
     if (cfg.compat_ds_speaker != d.compat_ds_speaker) ++n;
+    if (cfg.compat_ds_bt_speaker != d.compat_ds_bt_speaker) ++n;
+    if (cfg.compat_ds_police_radio != d.compat_ds_police_radio) ++n;
+    if (cfg.compat_ds_speaker_gain_db != d.compat_ds_speaker_gain_db) ++n;
     if (cfg.compat_ds_lightbar != d.compat_ds_lightbar) ++n;
     if (cfg.compat_ds_ps5_feel != d.compat_ds_ps5_feel) ++n;
     if (cfg.compat_xbox_led != d.compat_xbox_led) ++n;
-    if (cfg.compat_xbox_triggers != d.compat_xbox_triggers) ++n;
     if (cfg.compat_achievements != d.compat_achievements) ++n;
     if (cfg.compat_achievement_toasts != d.compat_achievement_toasts) ++n;
     if (!cfg.compat_mods_dir.empty()) ++n;
+    if (!cfg.compat_fsr_path.empty()) ++n;
+    if (!cfg.compat_xess_path.empty()) ++n;
+    if (!cfg.compat_dlss_path.empty()) ++n;
+    if (!cfg.compat_mfg_unlocker.empty()) ++n;
+    if (!cfg.compat_shader_replace.empty()) ++n;
+    if (!cfg.compat_custom_env.empty()) ++n;
+    n += static_cast<int>(cfg.compat_engine_overrides.size());
     if (cfg.frame_cap != d.frame_cap) ++n;
     return n;
 }
