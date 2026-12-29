@@ -1,0 +1,49 @@
+# Lilith
+
+Lilith is the cross-platform desktop launcher for the Blackwall project, built with C++20, SDL3, and Dear ImGui.
+
+It drives both **Blackwall Core** (`blackwall.exe`) and **Blackwall Compatibility** (`bwcompat.exe`) from a single frameless interface with isolated profile directories, pre-flight diagnostics, shader warmup, and launch-plan inspection.
+
+## Repositories
+
+- [Blackwall-xs/blackwall-core](https://github.com/Blackwall-xs/blackwall-core): Core title runner, HLE shims, and tests.
+- [Blackwall-xs/blackwall-compatibility](https://github.com/Blackwall-xs/blackwall-compatibility): Blackwall Compatibility runtime (`bwcompat.exe`).
+- [Blackwall-xs/blackwall-lilith](https://github.com/Blackwall-xs/blackwall-lilith): This desktop launcher (`lilith.exe`).
+
+## Features
+
+- Opens maximized by default with a frameless header and floating minimize, maximize/restore, and close controls.
+- Five views (`Play`, `Settings`, `Engines`, `System`, `Tools`) with a docked launch bar on secondary tabs.
+- Engine picker (`--engine blackwall` or `--engine compatibility`) that automatically discovers the sibling `blackwall.exe` or `bwcompat.exe` binary.
+- Renderer selector for Compatibility (`--compat-renderer auto|translated|native`) and explicit binary override (`--compat-exe`).
+- Environment mapping and isolated config/profile folders for each engine.
+- Dry-run inspection (`--print-plan`, `--dry-run`) and diagnostic bundle export with secret redaction.
+
+## Versioning
+
+The current version in `VERSION` is `0.2.0`. Patch releases follow `0.2.1` through `0.2.9`, then `0.3.0`.
+
+## Build
+
+Requirements: CMake 3.20+, a C++20 compiler (MSVC on Windows or GCC/Clang on Linux), and Git (or preinstalled SDL3 3.2+ and Dear ImGui).
+
+```powershell
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target lilith test_lilith_scaffold
+ctest --test-dir build --output-on-failure
+```
+
+To build only the library and unit tests without fetching SDL3 or Dear ImGui, pass `-DLILITH_BUILD_GUI=OFF`.
+
+## Usage
+
+```powershell
+lilith.exe --version
+lilith.exe --help
+lilith.exe --print-plan --engine blackwall --stage play
+lilith.exe --print-plan --engine compatibility --stage warmup
+```
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
