@@ -8,6 +8,8 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdint>
+#include <fstream>
+#include <sstream>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -177,6 +179,84 @@ std::string ComputeFnv1a64Hex(const std::vector<std::pair<std::string, std::stri
     char buf[17];
     std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(hash));
     return std::string(buf);
+}
+
+std::string ExtractExecutableAttrFromXml(const std::filesystem::path& xml_path) {
+    std::ifstream in(xml_path, std::ios::binary);
+    if (!in) return {};
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string content = ss.str();
+    const std::string key = "Executable=\"";
+    std::size_t pos = 0;
+    while ((pos = content.find(key, pos)) != std::string::npos) {
+        const std::size_t start = pos + key.size();
+        const std::size_t end = content.find('"', start);
+        if (end == std::string::npos) break;
+        const std::string val = content.substr(start, end - start);
+        if (!val.empty()) return val;
+        pos = end + 1;
+    }
+    return {};
+}
+
+std::string ResolveCompatExecutable(const std::string& package_dir, const std::string& compat_exe_path) {
+    if (!compat_exe_path.empty()) return compat_exe_path;
+    if (package_dir.empty()) return {};
+    std::error_code ec;
+    const std::filesystem::path pkg(package_dir);
+    if (!std::filesystem::exists(pkg, ec) || ec) return package_dir;
+    if (std::filesystem::is_regular_file(pkg, ec) && !ec) return package_dir;
+    if (!std::filesystem::is_directory(pkg, ec) || ec) return package_dir;
+
+    // 1. Prefer Executable="..." declared in appxmanifest.xml / MicrosoftGame.config.
+    for (const auto& entry : std::filesystem::directory_iterator(pkg, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec)) continue;
+        std::string fname = entry.path().filename().string();
+        std::transform(fname.begin(), fname.end(), fname.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (fname == "appxmanifest.xml" || fname == "microsoftgame.config") {
+            const std::string exe_rel = ExtractExecutableAttrFromXml(entry.path());
+            if (!exe_rel.empty()) {
+                const std::filesystem::path cand = pkg / exe_rel;
+                std::error_code ec2;
+                if (std::filesystem::exists(cand, ec2) && std::filesystem::is_regular_file(cand, ec2)) {
+                    return cand.string();
+                }
+            }
+        }
+    }
+
+    // 2. Fallback: largest top-level game executable (skip helpers/launchers).
+    std::filesystem::path best_exe;
+    std::uintmax_t best_size = 0;
+    ec.clear();
+    for (const auto& entry : std::filesystem::directory_iterator(pkg, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec)) continue;
+        std::string ext = entry.path().extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext != ".exe") continue;
+        std::string stem = entry.path().stem().string();
+        std::transform(stem.begin(), stem.end(), stem.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (stem.find("crash") != std::string::npos ||
+            stem.find("unins") != std::string::npos ||
+            stem.find("setup") != std::string::npos ||
+            stem.find("lilith") != std::string::npos ||
+            stem.find("bwcompat") != std::string::npos ||
+            stem.find("blackwall") != std::string::npos) {
+            continue;
+        }
+        const std::uintmax_t sz = entry.file_size(ec);
+        if (!ec && sz > best_size) {
+            best_size = sz;
+            best_exe = entry.path();
+        }
+    }
+    return best_exe.empty() ? package_dir : best_exe.string();
 }
 
 std::string QuoteArg(std::string_view arg) {
@@ -485,8 +565,7 @@ StageCommand BuildStageCommand(
     if (is_compat) {
         switch (stage) {
             case LaunchStage::kPlay: {
-                const std::string target =
-                    cfg.compat_exe_path.empty() ? cfg.package_dir : cfg.compat_exe_path;
+                const std::string target = ResolveCompatExecutable(cfg.package_dir, cfg.compat_exe_path);
                 cmd.args.push_back("run");
                 cmd.args.push_back(target);
                 cmd.args.push_back("--execute");

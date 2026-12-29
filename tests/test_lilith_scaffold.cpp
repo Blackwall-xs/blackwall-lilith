@@ -743,6 +743,31 @@ int main() {
         SX_REQUIRE(cplay.command_line.find("--stream-budget 4096") != std::string::npos);
         SX_REQUIRE(cplay.command_line.find("--card-budget 8192") != std::string::npos);
 
+        // When compat_exe_path is blank, ResolveCompatExecutable must pick the
+        // manifest-declared title exe instead of passing the package directory.
+        {
+            const std::filesystem::path fake_pkg =
+                std::filesystem::temp_directory_path() / "lilith_compat_pkg_test";
+            std::error_code tec;
+            std::filesystem::remove_all(fake_pkg, tec);
+            std::filesystem::create_directories(fake_pkg, tec);
+            {
+                std::ofstream xml(fake_pkg / "appxmanifest.xml");
+                xml << "<Package><Applications><Application Id=\"T\" Executable=\"title_main.exe\" /></Applications></Package>\n";
+            }
+            {
+                std::ofstream exe(fake_pkg / "title_main.exe");
+                exe << "MZ";
+            }
+            lilith::LauncherConfig auto_exe_cfg = ccfg;
+            auto_exe_cfg.compat_exe_path.clear();
+            auto_exe_cfg.package_dir = fake_pkg.string();
+            const lilith::StageCommand auto_play =
+                lilith::BuildStageCommand(lilith::LaunchStage::kPlay, auto_exe_cfg);
+            SX_REQUIRE(auto_play.command_line.find("title_main.exe") != std::string::npos);
+            std::filesystem::remove_all(fake_pkg, tec);
+        }
+
         lilith::LauncherConfig pcfg;
         lilith::ApplyCompatibilityPreset(pcfg, "ps5-pro");
         SX_REQUIRE(pcfg.compat_console == "series-x");
