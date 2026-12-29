@@ -66,10 +66,54 @@ bool IsManagedSwitch(std::string_view key) {
 }
 
 bool IsManagedCompatSwitch(std::string_view key) {
-    return EqualsCaseInsensitive(key, "LARP_GAME_DIR") ||
-           EqualsCaseInsensitive(key, "LARP_CACHE_DIR") ||
-           EqualsCaseInsensitive(key, "LARP_DATA_DIR") ||
-           EqualsCaseInsensitive(key, "LARP_FRAME_RATE");
+    static const char* const kCompatSwitches[] = {
+        "LARP_ENGINE",
+        "LARP_GAME_DIR",
+        "LARP_CACHE_DIR",
+        "LARP_DATA_DIR",
+        "LARP_FRAME_RATE",
+        "LARP_RESOLUTION",
+        "LARP_DISPLAY_MODE",
+        "LARP_VSYNC",
+        "LARP_HDR",
+        "LARP_HDR_PAPER_WHITE",
+        "LARP_HDR_PEAK_NITS",
+        "LARP_ULTRAWIDE",
+        "LARP_UPSCALER",
+        "LARP_UPSCALER_SCALE",
+        "LARP_SHARPENING",
+        "LARP_SHARPENER",
+        "LARP_FRAME_GENERATION",
+        "LARP_FRAME_GENERATOR",
+        "LARP_REFLEX",
+        "LARP_RR",
+        "LARP_RR_RAW_TITLE",
+        "LARP_TEXTURE_DETAIL",
+        "LARP_ANISO_16",
+        "LARP_FULL_REFLECTIONS",
+        "LARP_DRAW_SCALE",
+        "LARP_CROWD_DENSITY",
+        "LARP_TRAFFIC_DENSITY",
+        "LARP_DEPTH_OF_FIELD",
+        "LARP_VIGNETTE",
+        "LARP_HEAT_HAZE",
+        "LARP_YELLOW_FILTER",
+        "LARP_RAIN_FIX",
+        "LARP_FIRST_PERSON",
+        "LARP_ASYNC_COMPUTE",
+        "LARP_LARGE_PAGES",
+        "LARP_CACHE_MAX_GB",
+        "LARP_AUDIO_HEADPHONES",
+        "LARP_DS_HAPTICS",
+        "LARP_DS_TRIGGERS",
+        "LARP_DS_TOUCHPAD",
+    };
+    for (const char* name : kCompatSwitches) {
+        if (EqualsCaseInsensitive(key, name)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool IsSecretLikeKey(std::string_view key) {
@@ -232,9 +276,67 @@ EnvBuildResult BuildChildEnvironment(
         if (!cfg.data_root.empty()) {
             result.env.emplace_back("LARP_DATA_DIR", (profile_dir / "data").string());
         }
+        if (cfg.compat_renderer == "native") {
+            result.env.emplace_back("LARP_ENGINE", "native");
+        } else if (cfg.compat_renderer == "translated") {
+            result.env.emplace_back("LARP_ENGINE", "classic");
+        }
         if (cfg.frame_cap >= 0) {
             result.env.emplace_back("LARP_FRAME_RATE", std::to_string(cfg.frame_cap));
         }
+        auto emit_if_not = [&](const char* key, const std::string& val, std::string_view skip_val) {
+            if (!val.empty() && val != skip_val) {
+                result.env.emplace_back(key, val);
+            }
+        };
+        auto emit_bool = [&](const char* key, bool on) {
+            if (on) {
+                result.env.emplace_back(key, "1");
+            }
+        };
+        emit_if_not("LARP_RESOLUTION", cfg.compat_resolution, "auto");
+        emit_if_not("LARP_DISPLAY_MODE", cfg.compat_display_mode, "auto");
+        emit_if_not("LARP_VSYNC", cfg.compat_vsync, "auto");
+        emit_if_not("LARP_HDR", cfg.compat_hdr, "off");
+        if (cfg.compat_hdr_paper_white > 0) {
+            result.env.emplace_back("LARP_HDR_PAPER_WHITE", std::to_string(cfg.compat_hdr_paper_white));
+        }
+        if (cfg.compat_hdr_peak_nits > 0) {
+            result.env.emplace_back("LARP_HDR_PEAK_NITS", std::to_string(cfg.compat_hdr_peak_nits));
+        }
+        emit_bool("LARP_ULTRAWIDE", cfg.compat_ultrawide);
+        emit_if_not("LARP_UPSCALER", cfg.compat_upscaler, "off");
+        emit_if_not("LARP_UPSCALER_SCALE", cfg.compat_upscaler_mode, "auto");
+        emit_if_not("LARP_SHARPENING", cfg.compat_sharpening, "auto");
+        if (cfg.compat_sharpener != "rcas" && !cfg.compat_sharpener.empty()) {
+            result.env.emplace_back("LARP_SHARPENER", cfg.compat_sharpener);
+        }
+        emit_if_not("LARP_FRAME_GENERATION", cfg.compat_frame_generation, "off");
+        emit_if_not("LARP_FRAME_GENERATOR", cfg.compat_frame_generator, "auto");
+        emit_if_not("LARP_REFLEX", cfg.compat_reflex, "auto");
+        emit_if_not("LARP_RR", cfg.compat_ray_reconstruction, "off");
+        emit_bool("LARP_RR_RAW_TITLE", cfg.compat_max_rt);
+        emit_if_not("LARP_TEXTURE_DETAIL", cfg.compat_texture_detail, "full");
+        emit_bool("LARP_ANISO_16", cfg.compat_aniso_16);
+        emit_bool("LARP_FULL_REFLECTIONS", cfg.compat_full_reflections);
+        emit_if_not("LARP_DRAW_SCALE", cfg.compat_draw_scale, "auto");
+        emit_if_not("LARP_CROWD_DENSITY", cfg.compat_crowd_density, "auto");
+        emit_if_not("LARP_TRAFFIC_DENSITY", cfg.compat_traffic_density, "auto");
+        emit_if_not("LARP_DEPTH_OF_FIELD", cfg.compat_depth_of_field, "auto");
+        emit_if_not("LARP_VIGNETTE", cfg.compat_vignette, "auto");
+        emit_if_not("LARP_HEAT_HAZE", cfg.compat_heat_haze, "auto");
+        emit_if_not("LARP_YELLOW_FILTER", cfg.compat_yellow_filter, "auto");
+        emit_if_not("LARP_RAIN_FIX", cfg.compat_rain_fix, "auto");
+        emit_bool("LARP_FIRST_PERSON", cfg.compat_first_person);
+        emit_if_not("LARP_ASYNC_COMPUTE", cfg.compat_async_compute, "auto");
+        emit_bool("LARP_LARGE_PAGES", cfg.compat_large_pages);
+        if (cfg.compat_cache_max_gb > 0) {
+            result.env.emplace_back("LARP_CACHE_MAX_GB", std::to_string(cfg.compat_cache_max_gb));
+        }
+        emit_if_not("LARP_AUDIO_HEADPHONES", cfg.compat_audio_headphones, "auto");
+        emit_if_not("LARP_DS_HAPTICS", cfg.compat_ds_haptics, "auto");
+        emit_if_not("LARP_DS_TRIGGERS", cfg.compat_ds_triggers, "auto");
+        emit_if_not("LARP_DS_TOUCHPAD", cfg.compat_ds_touchpad, "auto");
         (void)unclean_end_dir;
     } else {
         // Write back non-default managed switches only (ENV-2).

@@ -39,6 +39,7 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable();
 
 struct LauncherConfig {
     int schema_version = kConfigSchemaVersion;
+    bool setup_complete = false;
     std::string engine = "blackwall";
     std::string compat_renderer = "auto";
     std::string compat_exe_path;
@@ -56,6 +57,49 @@ struct LauncherConfig {
     int dred_countdown = 0;
     std::string last_warmup_env_hash;
     std::string last_warmup_utc;
+
+    // Compatibility engine: Display & HDR
+    std::string compat_resolution = "auto";
+    std::string compat_display_mode = "auto";
+    std::string compat_vsync = "auto";
+    std::string compat_hdr = "off";
+    int compat_hdr_paper_white = 0;   // 0 = runtime default (150 nits), else 80..500
+    int compat_hdr_peak_nits = 0;     // 0 = auto, else 200..4000
+    bool compat_ultrawide = false;
+
+    // Compatibility engine: Upscaling & Frame Generation
+    std::string compat_upscaler = "off";
+    std::string compat_upscaler_mode = "auto";
+    std::string compat_sharpening = "auto";
+    std::string compat_sharpener = "rcas";
+    std::string compat_frame_generation = "off";
+    std::string compat_frame_generator = "auto";
+    std::string compat_reflex = "auto";
+    std::string compat_ray_reconstruction = "off";
+    bool compat_max_rt = false;
+
+    // Compatibility engine: Quality & World
+    std::string compat_texture_detail = "full";
+    bool compat_aniso_16 = false;
+    bool compat_full_reflections = false;
+    std::string compat_draw_scale = "auto";
+    std::string compat_crowd_density = "auto";
+    std::string compat_traffic_density = "auto";
+    std::string compat_depth_of_field = "auto";
+    std::string compat_vignette = "auto";
+    std::string compat_heat_haze = "auto";
+    std::string compat_yellow_filter = "auto";
+    std::string compat_rain_fix = "auto";
+    bool compat_first_person = false;
+
+    // Compatibility engine: Performance, Audio & Controller
+    std::string compat_async_compute = "auto";
+    bool compat_large_pages = false;
+    int compat_cache_max_gb = 0;      // 0 = unlimited, else 1..200
+    std::string compat_audio_headphones = "auto";
+    std::string compat_ds_haptics = "auto";
+    std::string compat_ds_triggers = "auto";
+    std::string compat_ds_touchpad = "auto";
 
     // LC-1: Unknown keys preserved in memory and round-tripped on save.
     std::vector<std::pair<std::string, json::Value>> unknown_fields;
@@ -119,6 +163,14 @@ bool SaveConfigToFile(
 // Returns default launcher data directory (e.g. %LOCALAPPDATA%/Blackwall/Lilith on Windows).
 std::filesystem::path DefaultLauncherDataDir();
 std::filesystem::path DefaultConfigPath();
+std::filesystem::path LocationPointerPath();
+// Resolves startup config path: portable (<launcher_dir>/lilith_config.json) ->
+// location.json custom folder -> DefaultConfigPath().
+std::filesystem::path ResolveStartupConfigPath(
+    const std::filesystem::path& launcher_exe_path,
+    bool& is_portable_out);
+bool SaveLocationPointer(const std::filesystem::path& config_dir, std::string& error_out);
+void ClearLocationPointer();
 // Returns isolated per-engine profile directory under data_root (saves, shader cache, logs).
 std::filesystem::path EngineProfileDir(const std::filesystem::path& data_root, std::string_view engine);
 

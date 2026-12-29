@@ -14,6 +14,7 @@
 #include "lilith_config.hpp"
 #include "lilith_diag.hpp"
 #include "lilith_env.hpp"
+#include "lilith_import.hpp"
 #include "lilith_json.hpp"
 #include "lilith_runner.hpp"
 #include "lilith_scaffold.hpp"
@@ -566,13 +567,66 @@ int main() {
         ccfg.frame_cap = 60;
         ccfg.pipeline_workers = 4;
 
+        ccfg.setup_complete = true;
+        ccfg.compat_resolution = "2560x1440";
+        ccfg.compat_display_mode = "borderless";
+        ccfg.compat_vsync = "0";
+        ccfg.compat_hdr = "renodx";
+        ccfg.compat_hdr_paper_white = 200;
+        ccfg.compat_hdr_peak_nits = 1000;
+        ccfg.compat_ultrawide = true;
+        ccfg.compat_upscaler = "fsr";
+        ccfg.compat_upscaler_mode = "quality";
+        ccfg.compat_sharpening = "0.3";
+        ccfg.compat_sharpener = "cas";
+        ccfg.compat_frame_generation = "2x";
+        ccfg.compat_frame_generator = "fsr";
+        ccfg.compat_reflex = "boost";
+        ccfg.compat_ray_reconstruction = "on";
+        ccfg.compat_max_rt = true;
+        ccfg.compat_texture_detail = "1 level down";
+        ccfg.compat_aniso_16 = true;
+        ccfg.compat_full_reflections = true;
+        ccfg.compat_draw_scale = "125%";
+        ccfg.compat_crowd_density = "75%";
+        ccfg.compat_traffic_density = "50%";
+        ccfg.compat_depth_of_field = "off";
+        ccfg.compat_vignette = "off";
+        ccfg.compat_heat_haze = "off";
+        ccfg.compat_yellow_filter = "50%";
+        ccfg.compat_rain_fix = "on";
+        ccfg.compat_first_person = true;
+        ccfg.compat_async_compute = "on";
+        ccfg.compat_large_pages = true;
+        ccfg.compat_cache_max_gb = 20;
+        ccfg.compat_audio_headphones = "1";
+        ccfg.compat_ds_haptics = "on";
+        ccfg.compat_ds_triggers = "off";
+        ccfg.compat_ds_touchpad = "on";
+
         const std::string serialized = lilith::SerializeConfig(ccfg);
         const lilith::ConfigLoadResult reloaded = lilith::LoadConfigFromString(serialized);
         SX_REQUIRE(reloaded.ok);
         SX_REQUIRE(!reloaded.modified_on_load);
+        SX_REQUIRE(reloaded.config.setup_complete);
         SX_REQUIRE(reloaded.config.engine == "compatibility");
         SX_REQUIRE(reloaded.config.compat_renderer == "native");
         SX_REQUIRE(reloaded.config.compat_exe_path == "C:\\Games\\Title\\game.exe");
+        SX_REQUIRE(reloaded.config.compat_upscaler == "fsr");
+        SX_REQUIRE(reloaded.config.compat_hdr == "renodx");
+        SX_REQUIRE(reloaded.config.compat_cache_max_gb == 20);
+
+        // Portable config discovery beside launcher executable.
+        {
+            TempDirGuard ptmp("portable_cfg");
+            const std::filesystem::path fake_exe = ptmp.path / "lilith-launcher.exe";
+            const std::filesystem::path pcfg = ptmp.path / "lilith_config.json";
+            WriteTextFile(pcfg, serialized);
+            bool is_port = false;
+            const std::filesystem::path resolved = lilith::ResolveStartupConfigPath(fake_exe, is_port);
+            SX_REQUIRE(is_port);
+            SX_REQUIRE(resolved == pcfg);
+        }
 
         const auto bw_prof = lilith::EngineProfileDir("C:\\LilithData", "blackwall");
         const auto compat_prof = lilith::EngineProfileDir("C:\\LilithData", "compatibility");
@@ -583,6 +637,7 @@ int main() {
         const std::vector<std::pair<std::string, std::string>> inherited = {
             {"LILITH_STAGE", "stale"},
             {"LARP_FRAME_RATE", "999"},
+            {"LARP_HDR", "off"},
             {"LARP_USER_EXTRA", "keep"},
         };
         const lilith::EnvBuildResult cenv = lilith::BuildChildEnvironment(ccfg, inherited);
@@ -595,10 +650,25 @@ int main() {
             return "__UNSET__";
         };
         SX_REQUIRE(find_cenv("LILITH_STAGE") == "__UNSET__");
+        SX_REQUIRE(find_cenv("LARP_ENGINE") == "native");
         SX_REQUIRE(find_cenv("LARP_GAME_DIR") == "C:\\Games\\Title");
         SX_REQUIRE(find_cenv("LARP_CACHE_DIR") == (compat_prof / "cache").string());
         SX_REQUIRE(find_cenv("LARP_DATA_DIR") == (compat_prof / "data").string());
         SX_REQUIRE(find_cenv("LARP_FRAME_RATE") == "60");
+        SX_REQUIRE(find_cenv("LARP_RESOLUTION") == "2560x1440");
+        SX_REQUIRE(find_cenv("LARP_HDR") == "renodx");
+        SX_REQUIRE(find_cenv("LARP_HDR_PAPER_WHITE") == "200");
+        SX_REQUIRE(find_cenv("LARP_HDR_PEAK_NITS") == "1000");
+        SX_REQUIRE(find_cenv("LARP_ULTRAWIDE") == "1");
+        SX_REQUIRE(find_cenv("LARP_UPSCALER") == "fsr");
+        SX_REQUIRE(find_cenv("LARP_UPSCALER_SCALE") == "quality");
+        SX_REQUIRE(find_cenv("LARP_FRAME_GENERATION") == "2x");
+        SX_REQUIRE(find_cenv("LARP_FRAME_GENERATOR") == "fsr");
+        SX_REQUIRE(find_cenv("LARP_REFLEX") == "boost");
+        SX_REQUIRE(find_cenv("LARP_ANISO_16") == "1");
+        SX_REQUIRE(find_cenv("LARP_DRAW_SCALE") == "125%");
+        SX_REQUIRE(find_cenv("LARP_CACHE_MAX_GB") == "20");
+        SX_REQUIRE(find_cenv("LARP_DS_HAPTICS") == "on");
         SX_REQUIRE(find_cenv("LARP_USER_EXTRA") == "keep");
 
         const lilith::StageCommand cplay =
@@ -628,6 +698,63 @@ int main() {
         SX_REQUIRE(lilith::json::Parse(cplan, cplan_val, parse_err));
         SX_REQUIRE(cplan_val.Find("engine")->AsStringOr() == "compatibility");
         SX_REQUIRE(cplan_val.Find("compat_renderer")->AsStringOr() == "native");
+
+        // Import profiles, settings.ini, menu_style.ini, JSON configs, and save files from another launcher.
+        {
+            TempDirGuard isrc("import_src");
+            TempDirGuard idst("import_dst");
+            WriteTextFile(isrc.path / "data" / "00AB1234" / "settings.ini",
+                          "[graphics]\n"
+                          "upscaler = dlss\n"
+                          "upscaler_mode = balanced\n"
+                          "frame_generation = 3x\n"
+                          "hdr = renodx\n"
+                          "draw_scale = 125%\n"
+                          "depth_of_field = off\n");
+            WriteTextFile(isrc.path / "data" / "00AB1234" / "menu_style.ini", "engine = native\n");
+            WriteTextFile(isrc.path / "data" / "00AB1234" / "save0.sav", "SAVE_STUB");
+            WriteTextFile(isrc.path / "data" / "00AB1234" / "blocked.exe", "NO_COPY");
+            WriteTextFile(isrc.path / "config.json",
+                          R"({
+                            "options": {
+                              "resolution": "3440x1440",
+                              "ultrawide": true,
+                              "subrenderWorkers": 6,
+                              "dsHaptics": true
+                            },
+                            "env": {
+                              "LARP_ANISO_16": "1"
+                            },
+                            "profiles": [
+                              {"name": "My RTX Profile", "upscaler": "dlss"}
+                            ]
+                          })");
+            lilith::LauncherConfig icfg;
+            const lilith::ImportSummary isum =
+                lilith::ImportFromLauncherDirectory(isrc.path, icfg, idst.path);
+            SX_REQUIRE(isum.ok);
+            SX_REQUIRE(isum.settings_imported >= 8);
+            SX_REQUIRE(isum.profiles_imported == 1);
+            SX_REQUIRE(isum.files_copied >= 3);
+            SX_REQUIRE(icfg.compat_renderer == "native");
+            SX_REQUIRE(icfg.compat_upscaler == "dlss");
+            SX_REQUIRE(icfg.compat_upscaler_mode == "balanced");
+            SX_REQUIRE(icfg.compat_frame_generation == "3x");
+            SX_REQUIRE(icfg.compat_hdr == "renodx");
+            SX_REQUIRE(icfg.compat_draw_scale == "125%");
+            SX_REQUIRE(icfg.compat_depth_of_field == "off");
+            SX_REQUIRE(icfg.compat_resolution == "3440x1440");
+            SX_REQUIRE(icfg.compat_ultrawide);
+            SX_REQUIRE(icfg.pipeline_workers == 6);
+            SX_REQUIRE(icfg.compat_ds_haptics == "on");
+            SX_REQUIRE(icfg.compat_aniso_16);
+            const auto copied_save =
+                lilith::EngineProfileDir(idst.path, "compatibility") / "data" / "00AB1234" / "save0.sav";
+            const auto blocked_exe =
+                lilith::EngineProfileDir(idst.path, "compatibility") / "data" / "00AB1234" / "blocked.exe";
+            SX_REQUIRE(std::filesystem::exists(copied_save));
+            SX_REQUIRE(!std::filesystem::exists(blocked_exe));
+        }
     }
 
     std::cout << "[test_lilith_scaffold] PASSED (" << banner << ")\n";

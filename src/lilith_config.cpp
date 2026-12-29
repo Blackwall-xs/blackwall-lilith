@@ -78,6 +78,43 @@ bool PathsEqualCanonical(const std::filesystem::path& a, const std::filesystem::
     return a.lexically_normal() == b.lexically_normal();
 }
 
+bool IsInAllowedList(std::string_view val, std::string_view allowed_csv) {
+    std::size_t start = 0;
+    while (start <= allowed_csv.size()) {
+        const std::size_t comma = allowed_csv.find(',', start);
+        const std::string_view token = (comma == std::string_view::npos)
+                                           ? allowed_csv.substr(start)
+                                           : allowed_csv.substr(start, comma - start);
+        if (val == token) {
+            return true;
+        }
+        if (comma == std::string_view::npos) {
+            break;
+        }
+        start = comma + 1;
+    }
+    return false;
+}
+
+const char* const kAllowedResolutions = "auto,1280x720,1280x800,1920x1080,2560x1440,3440x1440,3840x2160";
+const char* const kAllowedDisplayModes = "auto,borderless,windowed";
+const char* const kAllowedVsync = "auto,0,1";
+const char* const kAllowedHdr = "off,on,renodx";
+const char* const kAllowedUpscalers = "off,dlss,fsr,xess";
+const char* const kAllowedUpscalerModes = "auto,native,ultra quality,quality,balanced,performance,ultra performance";
+const char* const kAllowedSharpening = "auto,off,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1";
+const char* const kAllowedSharpener = "rcas,cas";
+const char* const kAllowedFrameGen = "off,2x,3x,4x";
+const char* const kAllowedFrameGenImpl = "auto,dlss,fsr,xess";
+const char* const kAllowedReflex = "auto,off,on,boost";
+const char* const kAllowedRr = "off,on,force on";
+const char* const kAllowedTexDetail = "full,1 level down,2 levels down";
+const char* const kAllowedDrawScale = "auto,50%,75%,100%,125%,150%";
+const char* const kAllowedDensity = "auto,0%,25%,50%,75%,100%,125%,150%";
+const char* const kAllowedTriState = "auto,on,off";
+const char* const kAllowedYellowFilter = "auto,0%,25%,50%,75%,100%";
+const char* const kAllowedHeadphones = "auto,1,0";
+
 // LC-7: Compatibility migration shim for retired keys and v0 files.
 bool ApplyLegacyMigrations(json::Value& obj, std::vector<std::string>& warnings) {
     bool migrated = false;
@@ -143,6 +180,7 @@ std::uint64_t CurrentPid() {
 const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
     static const std::vector<ConfigFieldDesc> kTable = {
         {"schema_version", ConfigFieldType::kInt, "1", 1, kConfigSchemaVersion, nullptr, "integer in [1, 1]"},
+        {"setup_complete", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
         {"engine", ConfigFieldType::kEnum, "blackwall", 0, 0, "blackwall,compatibility", "one of {blackwall, compatibility}"},
         {"compat_renderer", ConfigFieldType::kEnum, "auto", 0, 0, "auto,translated,native", "one of {auto, translated, native}"},
         {"compat_exe_path", ConfigFieldType::kPath, "", 0, 0, nullptr, "empty or absolute path to title .exe for Blackwall Compatibility"},
@@ -160,6 +198,41 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
         {"dred_countdown", ConfigFieldType::kInt, "0", 0, 10, nullptr, "integer in [0, 10]"},
         {"last_warmup_env_hash", ConfigFieldType::kString, "", 0, 0, nullptr, "hex string"},
         {"last_warmup_utc", ConfigFieldType::kString, "", 0, 0, nullptr, "ISO-8601 UTC timestamp"},
+        {"compat_resolution", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedResolutions, "resolution preset or auto"},
+        {"compat_display_mode", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedDisplayModes, "auto, borderless, or windowed"},
+        {"compat_vsync", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedVsync, "auto, 0, or 1"},
+        {"compat_hdr", ConfigFieldType::kEnum, "off", 0, 0, kAllowedHdr, "off, on, or renodx"},
+        {"compat_hdr_paper_white", ConfigFieldType::kInt, "0", 0, 500, nullptr, "0 (default) or nits up to 500"},
+        {"compat_hdr_peak_nits", ConfigFieldType::kInt, "0", 0, 4000, nullptr, "0 (auto) or nits up to 4000"},
+        {"compat_ultrawide", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
+        {"compat_upscaler", ConfigFieldType::kEnum, "off", 0, 0, kAllowedUpscalers, "off, dlss, fsr, or xess"},
+        {"compat_upscaler_mode", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedUpscalerModes, "upscaler quality mode"},
+        {"compat_sharpening", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedSharpening, "auto, off, or 0.1..1"},
+        {"compat_sharpener", ConfigFieldType::kEnum, "rcas", 0, 0, kAllowedSharpener, "rcas or cas"},
+        {"compat_frame_generation", ConfigFieldType::kEnum, "off", 0, 0, kAllowedFrameGen, "off, 2x, 3x, or 4x"},
+        {"compat_frame_generator", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedFrameGenImpl, "auto, dlss, fsr, or xess"},
+        {"compat_reflex", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedReflex, "auto, off, on, or boost"},
+        {"compat_ray_reconstruction", ConfigFieldType::kEnum, "off", 0, 0, kAllowedRr, "off, on, or force on"},
+        {"compat_max_rt", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
+        {"compat_texture_detail", ConfigFieldType::kEnum, "full", 0, 0, kAllowedTexDetail, "full, 1 level down, or 2 levels down"},
+        {"compat_aniso_16", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
+        {"compat_full_reflections", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
+        {"compat_draw_scale", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedDrawScale, "auto or 50%..150%"},
+        {"compat_crowd_density", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedDensity, "auto or 0%..150%"},
+        {"compat_traffic_density", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedDensity, "auto or 0%..150%"},
+        {"compat_depth_of_field", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_vignette", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_heat_haze", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_yellow_filter", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedYellowFilter, "auto or 0%..100%"},
+        {"compat_rain_fix", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_first_person", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
+        {"compat_async_compute", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_large_pages", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
+        {"compat_cache_max_gb", ConfigFieldType::kInt, "0", 0, 200, nullptr, "integer in [0, 200]"},
+        {"compat_audio_headphones", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedHeadphones, "auto, 1, or 0"},
+        {"compat_ds_haptics", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_ds_triggers", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
+        {"compat_ds_touchpad", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
     };
     return kTable;
 }
@@ -323,7 +396,34 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
         out_val = v->bool_val;
     };
 
+    auto read_enum = [&](const char* key, const char* allowed_csv, const char* def_val, std::string& out_val) {
+        const json::Value* v = root.Find(key);
+        if (v == nullptr) {
+            out_val = def_val;
+            return;
+        }
+        if (!v->IsString()) {
+            out_val = def_val;
+            res.modified_on_load = true;
+            res.warnings.push_back(std::string("Config key '") + key + "' had invalid type; reset to default.");
+            return;
+        }
+        const std::string lower = ToLowerAscii(v->string_val);
+        if (!IsInAllowedList(lower, allowed_csv)) {
+            out_val = def_val;
+            res.modified_on_load = true;
+            res.warnings.push_back(std::string("Config key '") + key + "' unsupported value '" + v->string_val +
+                                   "'; reset to '" + def_val + "'.");
+            return;
+        }
+        if (lower != v->string_val) {
+            res.modified_on_load = true;
+        }
+        out_val = lower;
+    };
+
     read_clamped_int("schema_version", kConfigSchemaVersion, 1, kConfigSchemaVersion, cfg.schema_version);
+    read_bool("setup_complete", false, cfg.setup_complete);
     if (const json::Value* ve = root.Find("engine")) {
         if (!ve->IsString()) {
             cfg.engine = "blackwall";
@@ -401,6 +501,45 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
     read_string("last_warmup_env_hash", cfg.last_warmup_env_hash);
     read_string("last_warmup_utc", cfg.last_warmup_utc);
 
+    read_enum("compat_resolution", kAllowedResolutions, "auto", cfg.compat_resolution);
+    read_enum("compat_display_mode", kAllowedDisplayModes, "auto", cfg.compat_display_mode);
+    read_enum("compat_vsync", kAllowedVsync, "auto", cfg.compat_vsync);
+    read_enum("compat_hdr", kAllowedHdr, "off", cfg.compat_hdr);
+    read_clamped_int("compat_hdr_paper_white", 0, 0, 500, cfg.compat_hdr_paper_white);
+    read_clamped_int("compat_hdr_peak_nits", 0, 0, 4000, cfg.compat_hdr_peak_nits);
+    read_bool("compat_ultrawide", false, cfg.compat_ultrawide);
+
+    read_enum("compat_upscaler", kAllowedUpscalers, "off", cfg.compat_upscaler);
+    read_enum("compat_upscaler_mode", kAllowedUpscalerModes, "auto", cfg.compat_upscaler_mode);
+    read_enum("compat_sharpening", kAllowedSharpening, "auto", cfg.compat_sharpening);
+    read_enum("compat_sharpener", kAllowedSharpener, "rcas", cfg.compat_sharpener);
+    read_enum("compat_frame_generation", kAllowedFrameGen, "off", cfg.compat_frame_generation);
+    read_enum("compat_frame_generator", kAllowedFrameGenImpl, "auto", cfg.compat_frame_generator);
+    read_enum("compat_reflex", kAllowedReflex, "auto", cfg.compat_reflex);
+    read_enum("compat_ray_reconstruction", kAllowedRr, "off", cfg.compat_ray_reconstruction);
+    read_bool("compat_max_rt", false, cfg.compat_max_rt);
+
+    read_enum("compat_texture_detail", kAllowedTexDetail, "full", cfg.compat_texture_detail);
+    read_bool("compat_aniso_16", false, cfg.compat_aniso_16);
+    read_bool("compat_full_reflections", false, cfg.compat_full_reflections);
+    read_enum("compat_draw_scale", kAllowedDrawScale, "auto", cfg.compat_draw_scale);
+    read_enum("compat_crowd_density", kAllowedDensity, "auto", cfg.compat_crowd_density);
+    read_enum("compat_traffic_density", kAllowedDensity, "auto", cfg.compat_traffic_density);
+    read_enum("compat_depth_of_field", kAllowedTriState, "auto", cfg.compat_depth_of_field);
+    read_enum("compat_vignette", kAllowedTriState, "auto", cfg.compat_vignette);
+    read_enum("compat_heat_haze", kAllowedTriState, "auto", cfg.compat_heat_haze);
+    read_enum("compat_yellow_filter", kAllowedYellowFilter, "auto", cfg.compat_yellow_filter);
+    read_enum("compat_rain_fix", kAllowedTriState, "auto", cfg.compat_rain_fix);
+    read_bool("compat_first_person", false, cfg.compat_first_person);
+
+    read_enum("compat_async_compute", kAllowedTriState, "auto", cfg.compat_async_compute);
+    read_bool("compat_large_pages", false, cfg.compat_large_pages);
+    read_clamped_int("compat_cache_max_gb", 0, 0, 200, cfg.compat_cache_max_gb);
+    read_enum("compat_audio_headphones", kAllowedHeadphones, "auto", cfg.compat_audio_headphones);
+    read_enum("compat_ds_haptics", kAllowedTriState, "auto", cfg.compat_ds_haptics);
+    read_enum("compat_ds_triggers", kAllowedTriState, "auto", cfg.compat_ds_triggers);
+    read_enum("compat_ds_touchpad", kAllowedTriState, "auto", cfg.compat_ds_touchpad);
+
     // LC-1: Preserve unknown keys in memory.
     for (const auto& kv : root.object_val) {
         if (!IsKnownSchemaKey(kv.first)) {
@@ -416,6 +555,7 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
 std::string SerializeConfig(const LauncherConfig& cfg) {
     json::Value obj = json::Value::MakeObject();
     obj.Set("schema_version", json::Value::MakeInt(cfg.schema_version));
+    obj.Set("setup_complete", json::Value::MakeBool(cfg.setup_complete));
     obj.Set("engine", json::Value::MakeString(cfg.engine));
     obj.Set("compat_renderer", json::Value::MakeString(cfg.compat_renderer));
     obj.Set("compat_exe_path", json::Value::MakeString(cfg.compat_exe_path));
@@ -433,6 +573,41 @@ std::string SerializeConfig(const LauncherConfig& cfg) {
     obj.Set("dred_countdown", json::Value::MakeInt(cfg.dred_countdown));
     obj.Set("last_warmup_env_hash", json::Value::MakeString(cfg.last_warmup_env_hash));
     obj.Set("last_warmup_utc", json::Value::MakeString(cfg.last_warmup_utc));
+    obj.Set("compat_resolution", json::Value::MakeString(cfg.compat_resolution));
+    obj.Set("compat_display_mode", json::Value::MakeString(cfg.compat_display_mode));
+    obj.Set("compat_vsync", json::Value::MakeString(cfg.compat_vsync));
+    obj.Set("compat_hdr", json::Value::MakeString(cfg.compat_hdr));
+    obj.Set("compat_hdr_paper_white", json::Value::MakeInt(cfg.compat_hdr_paper_white));
+    obj.Set("compat_hdr_peak_nits", json::Value::MakeInt(cfg.compat_hdr_peak_nits));
+    obj.Set("compat_ultrawide", json::Value::MakeBool(cfg.compat_ultrawide));
+    obj.Set("compat_upscaler", json::Value::MakeString(cfg.compat_upscaler));
+    obj.Set("compat_upscaler_mode", json::Value::MakeString(cfg.compat_upscaler_mode));
+    obj.Set("compat_sharpening", json::Value::MakeString(cfg.compat_sharpening));
+    obj.Set("compat_sharpener", json::Value::MakeString(cfg.compat_sharpener));
+    obj.Set("compat_frame_generation", json::Value::MakeString(cfg.compat_frame_generation));
+    obj.Set("compat_frame_generator", json::Value::MakeString(cfg.compat_frame_generator));
+    obj.Set("compat_reflex", json::Value::MakeString(cfg.compat_reflex));
+    obj.Set("compat_ray_reconstruction", json::Value::MakeString(cfg.compat_ray_reconstruction));
+    obj.Set("compat_max_rt", json::Value::MakeBool(cfg.compat_max_rt));
+    obj.Set("compat_texture_detail", json::Value::MakeString(cfg.compat_texture_detail));
+    obj.Set("compat_aniso_16", json::Value::MakeBool(cfg.compat_aniso_16));
+    obj.Set("compat_full_reflections", json::Value::MakeBool(cfg.compat_full_reflections));
+    obj.Set("compat_draw_scale", json::Value::MakeString(cfg.compat_draw_scale));
+    obj.Set("compat_crowd_density", json::Value::MakeString(cfg.compat_crowd_density));
+    obj.Set("compat_traffic_density", json::Value::MakeString(cfg.compat_traffic_density));
+    obj.Set("compat_depth_of_field", json::Value::MakeString(cfg.compat_depth_of_field));
+    obj.Set("compat_vignette", json::Value::MakeString(cfg.compat_vignette));
+    obj.Set("compat_heat_haze", json::Value::MakeString(cfg.compat_heat_haze));
+    obj.Set("compat_yellow_filter", json::Value::MakeString(cfg.compat_yellow_filter));
+    obj.Set("compat_rain_fix", json::Value::MakeString(cfg.compat_rain_fix));
+    obj.Set("compat_first_person", json::Value::MakeBool(cfg.compat_first_person));
+    obj.Set("compat_async_compute", json::Value::MakeString(cfg.compat_async_compute));
+    obj.Set("compat_large_pages", json::Value::MakeBool(cfg.compat_large_pages));
+    obj.Set("compat_cache_max_gb", json::Value::MakeInt(cfg.compat_cache_max_gb));
+    obj.Set("compat_audio_headphones", json::Value::MakeString(cfg.compat_audio_headphones));
+    obj.Set("compat_ds_haptics", json::Value::MakeString(cfg.compat_ds_haptics));
+    obj.Set("compat_ds_triggers", json::Value::MakeString(cfg.compat_ds_triggers));
+    obj.Set("compat_ds_touchpad", json::Value::MakeString(cfg.compat_ds_touchpad));
     for (const auto& kv : cfg.unknown_fields) {
         if (!IsKnownSchemaKey(kv.first)) {
             obj.Set(kv.first, kv.second);
@@ -725,6 +900,61 @@ std::filesystem::path DefaultLauncherDataDir() {
 
 std::filesystem::path DefaultConfigPath() {
     return DefaultLauncherDataDir() / "lilith_config.json";
+}
+
+std::filesystem::path LocationPointerPath() {
+    return DefaultLauncherDataDir() / "location.json";
+}
+
+std::filesystem::path ResolveStartupConfigPath(
+    const std::filesystem::path& launcher_exe_path,
+    bool& is_portable_out) {
+    is_portable_out = false;
+    std::error_code ec;
+    if (!launcher_exe_path.empty()) {
+        std::filesystem::path abs_exe = launcher_exe_path;
+        if (!abs_exe.is_absolute()) {
+            abs_exe = std::filesystem::absolute(abs_exe, ec);
+        }
+        if (!ec) {
+            const std::filesystem::path portable_cfg = abs_exe.parent_path() / "lilith_config.json";
+            if (std::filesystem::exists(portable_cfg, ec) && std::filesystem::is_regular_file(portable_cfg, ec)) {
+                is_portable_out = true;
+                return portable_cfg;
+            }
+        }
+    }
+    ec.clear();
+    const std::filesystem::path ptr_path = LocationPointerPath();
+    if (std::filesystem::exists(ptr_path, ec) && std::filesystem::is_regular_file(ptr_path, ec)) {
+        std::ifstream ifs(ptr_path, std::ios::binary);
+        if (ifs.is_open()) {
+            const std::string text((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            json::Value val;
+            std::string perr;
+            if (json::Parse(text, val, perr) && val.IsObject()) {
+                if (const json::Value* dir_val = val.Find("config_dir"); dir_val != nullptr && dir_val->IsString() &&
+                    !dir_val->string_val.empty()) {
+                    const std::filesystem::path custom_dir(dir_val->string_val);
+                    if (custom_dir.is_absolute()) {
+                        return custom_dir / "lilith_config.json";
+                    }
+                }
+            }
+        }
+    }
+    return DefaultConfigPath();
+}
+
+bool SaveLocationPointer(const std::filesystem::path& config_dir, std::string& error_out) {
+    json::Value obj = json::Value::MakeObject();
+    obj.Set("config_dir", json::Value::MakeString(config_dir.string()));
+    return AtomicWriteFile(LocationPointerPath(), json::Serialize(obj, 2), error_out);
+}
+
+void ClearLocationPointer() {
+    std::error_code ec;
+    std::filesystem::remove(LocationPointerPath(), ec);
 }
 
 std::filesystem::path EngineProfileDir(const std::filesystem::path& data_root, std::string_view engine) {
