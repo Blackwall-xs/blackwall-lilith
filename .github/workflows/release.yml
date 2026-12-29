@@ -1,0 +1,169 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and package without publishing a GitHub Release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  verify-version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      dry_run: ${{ steps.ver.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify VERSION and tag alignment
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d ' \t\r\n' < VERSION)"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            if [[ "${GITHUB_REF_NAME}" != "v${VERSION}" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} does not match VERSION v${VERSION}"
+              exit 1
+            fi
+            echo "dry_run=false" >> "$GITHUB_OUTPUT"
+          else
+            if [[ "${{ inputs.dry_run }}" == "false" ]]; then
+              echo "dry_run=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "dry_run=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+  build-windows-x64:
+    needs: verify-version
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --target lilith test_lilith_scaffold
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Package Windows x64 archive
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.verify-version.outputs.version }}"
+          $stage = "dist/stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "build/lilith-launcher.exe" "$stage/lilith-launcher.exe"
+          Copy-Item "LICENSE" "$stage/LICENSE"
+          Copy-Item "README.md" "$stage/README.md"
+          & "$stage/lilith-launcher.exe" --version
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/lilith-v${ver}-windows-x64.zip" -Force
+
+      - name: Upload Windows x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          path: dist/lilith-v*-windows-x64.zip
+
+  build-linux-x86_64:
+    needs: verify-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols libgl1-mesa-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libibus-1.0-dev
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --target lilith test_lilith_scaffold
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Package Linux x86_64 archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${{ needs.verify-version.outputs.version }}"
+          STAGE="dist/stage"
+          mkdir -p "$STAGE"
+          cp build/lilith-launcher "$STAGE/lilith-launcher"
+          cp LICENSE "$STAGE/LICENSE"
+          cp README.md "$STAGE/README.md"
+          if [[ -f build/lilith.desktop ]]; then
+            cp build/lilith.desktop "$STAGE/lilith.desktop"
+          fi
+          "$STAGE/lilith-launcher" --version
+          tar -czf "dist/lilith-v${VER}-linux-x86_64.tar.gz" -C "$STAGE" .
+
+      - name: Upload Linux x86_64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x86_64
+          path: dist/lilith-v*-linux-x86_64.tar.gz
+
+  publish-release:
+    needs: [verify-version, build-windows-x64, build-linux-x86_64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download Windows x64 archive
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows-x64
+          path: release-artifacts
+
+      - name: Download Linux x86_64 archive
+        uses: actions/download-artifact@v4
+        with:
+          name: release-linux-x86_64
+          path: release-artifacts
+
+      - name: Generate and verify SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          (cd release-artifacts && sha256sum lilith-v*.zip lilith-v*.tar.gz > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          ls -lh release-artifacts
+
+      - name: Upload dry-run release bundle artifact
+        if: needs.verify-version.outputs.dry_run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dry-run-bundle
+          path: release-artifacts/*
+
+      - name: Publish GitHub Release
+        if: needs.verify-version.outputs.dry_run != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.verify-version.outputs.version }}
+          name: Lilith v${{ needs.verify-version.outputs.version }}
+          files: |
+            release-artifacts/lilith-v*.zip
+            release-artifacts/lilith-v*.tar.gz
+            release-artifacts/SHA256SUMS.txt

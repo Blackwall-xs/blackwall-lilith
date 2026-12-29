@@ -15,7 +15,7 @@
 #define LILITH_VERSION_PATCH 0
 #endif
 #ifndef LILITH_VERSION_STRING
-#define LILITH_VERSION_STRING "0.2.0"
+#define LILITH_VERSION_STRING "0.0.1"
 #endif
 #ifndef LILITH_LICENSE
 #define LILITH_LICENSE "GPL-3.0-or-later"
