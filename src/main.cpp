@@ -976,6 +976,24 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Keep Lilith in sync if in-game F10 edited the title's settings.ini more recently.
+    if (cfg.engine == "compatibility" && !cfg.data_root.empty() && config_file_existed) {
+        const auto cdata = lilith::EngineProfileDir(cfg.data_root, "compatibility") / "data";
+        const auto title_ini = lilith::ResolveCompatSettingsIniPath(cdata, cfg.package_dir);
+        std::error_code tec;
+        if (!title_ini.empty() && std::filesystem::is_regular_file(title_ini, tec) && !tec) {
+            const auto ini_t = std::filesystem::last_write_time(title_ini, tec);
+            std::error_code cec;
+            const auto cfg_t = std::filesystem::last_write_time(config_path, cec);
+            if (!tec && !cec && ini_t > cfg_t) {
+                if (lilith::PullCompatSettingsIni(cdata, cfg, cfg.package_dir)) {
+                    std::vector<std::string> se;
+                    lilith::SaveConfigToFile(config_path, cfg, val_opts, se);
+                }
+            }
+        }
+    }
+
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "lilith: SDL_Init failed: %s\n", SDL_GetError());
         return 1;
@@ -1704,7 +1722,7 @@ int main(int argc, char** argv) {
             if (cfg.engine == "compatibility" && !cfg.data_root.empty()) {
                 std::string ini_err;
                 const auto cdata = lilith::EngineProfileDir(cfg.data_root, "compatibility") / "data";
-                if (!lilith::SyncCompatSettingsIni(cdata, cfg, ini_err)) {
+                if (!lilith::SyncCompatSettingsIni(cdata, cfg, ini_err, cfg.package_dir)) {
                     log_buffer.Push(lilith::LogSignal::kWarn, "settings.ini", ini_err);
                 }
                 if (cfg.active_profile != "Default") {
@@ -1783,6 +1801,13 @@ int main(int argc, char** argv) {
         unclean_prev_banner = false;
         std::string marker_err;
         lilith::WriteUncleanEndMarker(logs_dir, lilith::CurrentUtcTimestampCompact(), cfg.safe_mode, marker_err);
+        if (cfg.engine == "compatibility" && !cfg.data_root.empty()) {
+            std::string ini_err;
+            const auto cdata = lilith::EngineProfileDir(cfg.data_root, "compatibility") / "data";
+            if (!lilith::SyncCompatSettingsIni(cdata, cfg, ini_err, cfg.package_dir)) {
+                log_buffer.Push(lilith::LogSignal::kWarn, "settings.ini", ini_err);
+            }
+        }
         lilith::EnvBuildResult env_res =
             lilith::BuildChildEnvironment(cfg, lilith::CaptureProcessEnvironment(), logs_dir);
         if (play_online) {
@@ -2047,7 +2072,7 @@ int main(int argc, char** argv) {
                         }
                         if (cfg.engine == "compatibility" && !cfg.data_root.empty()) {
                             const auto cdata = lilith::EngineProfileDir(cfg.data_root, "compatibility") / "data";
-                            if (lilith::PullCompatSettingsIni(cdata, cfg)) {
+                            if (lilith::PullCompatSettingsIni(cdata, cfg, cfg.package_dir)) {
                                 std::vector<std::string> se;
                                 lilith::SaveConfigToFile(config_path, cfg, val_opts, se);
                                 sync_editors_from_cfg();

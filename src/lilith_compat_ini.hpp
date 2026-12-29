@@ -33,18 +33,28 @@ bool UpdateIniFileAtomic(
     const std::vector<IniEntry>& updates,
     std::string& error_out);
 
-// Writes all supported Blackwall Compatibility settings from `cfg` into
-// `<profile_dir>/data/settings.ini` (`[picture]` and `[untested]` sections).
+// Resolves `<compat_data_dir>/<8-hex-title-id>/settings.ini` using the title's
+// MicrosoftGame.config (when `package_dir` is given) or an existing 8-hex folder.
+// Falls back to `<compat_data_dir>/settings.ini` when no title folder is known.
+std::filesystem::path ResolveCompatSettingsIniPath(
+    const std::filesystem::path& compat_data_dir,
+    const std::filesystem::path& package_dir = {});
+
+// Writes all supported Blackwall Compatibility settings from `cfg` into the
+// resolved title `settings.ini` (`[picture]` and `[untested]` sections) so the
+// in-game F10 menu stays unlocked instead of being fixed by env vars.
 bool SyncCompatSettingsIni(
     const std::filesystem::path& compat_data_dir,
     const LauncherConfig& cfg,
-    std::string& error_out);
+    std::string& error_out,
+    const std::filesystem::path& package_dir = {});
 
-// Reads editable values from `<compat_data_dir>/settings.ini` back into `cfg`
+// Reads editable values from the resolved title `settings.ini` back into `cfg`
 // (for example after in-game F10 changes). Returns true if any field changed.
 bool PullCompatSettingsIni(
     const std::filesystem::path& compat_data_dir,
-    LauncherConfig& cfg);
+    LauncherConfig& cfg,
+    const std::filesystem::path& package_dir = {});
 
 // Controls / bindings.ini top-level options (preserves all custom keybinds).
 struct CompatBindingsConfig {

@@ -310,71 +310,168 @@ const std::vector<std::pair<std::string, std::string>>& GetProDetailOverrides() 
     return kPro;
 }
 
+namespace {
+
+std::string ToUpperAsciiLocal(std::string_view sv) {
+    std::string out(sv);
+    for (char& c : out) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return out;
+}
+
+bool IsHex8String(std::string_view name) {
+    if (name.size() != 8) return false;
+    for (char c : name) {
+        if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+    }
+    return true;
+}
+
+std::string ExtractTitleIdFromManifest(const std::filesystem::path& package_dir) {
+    if (package_dir.empty()) return {};
+    const std::filesystem::path manifest = package_dir / "MicrosoftGame.config";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(manifest, ec) || ec) return {};
+    std::ifstream in(manifest, std::ios::binary);
+    if (!in) return {};
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string xml = ss.str();
+    const std::string open_tag = "<TitleId>";
+    const std::string close_tag = "</TitleId>";
+    const std::size_t a = xml.find(open_tag);
+    if (a == std::string::npos) return {};
+    const std::size_t start = a + open_tag.size();
+    const std::size_t b = xml.find(close_tag, start);
+    if (b == std::string::npos) return {};
+    const std::string tid = Trim(std::string_view(xml).substr(start, b - start));
+    if (!IsHex8String(tid)) return {};
+    return ToUpperAsciiLocal(tid);
+}
+
+bool ParseStrictInt(std::string_view sv, int& out) {
+    const std::string t = Trim(sv);
+    if (t.empty()) return false;
+    char* end = nullptr;
+    const long v = std::strtol(t.c_str(), &end, 10);
+    if (end == t.c_str() || *end != '\0') return false;
+    out = static_cast<int>(v);
+    return true;
+}
+
+bool IsIniDefault(std::string_view v) {
+    const std::string low = ToLower(Trim(v));
+    return low.empty() || low == "default";
+}
+
+}  // namespace
+
+std::filesystem::path ResolveCompatSettingsIniPath(
+    const std::filesystem::path& compat_data_dir,
+    const std::filesystem::path& package_dir) {
+    if (compat_data_dir.empty()) return {};
+    const std::string manifest_tid = ExtractTitleIdFromManifest(package_dir);
+    if (!manifest_tid.empty()) {
+        return compat_data_dir / manifest_tid / "settings.ini";
+    }
+    std::error_code ec;
+    if (std::filesystem::is_directory(compat_data_dir, ec) && !ec) {
+        std::filesystem::path fallback_hex_dir;
+        for (const auto& ent : std::filesystem::directory_iterator(compat_data_dir, ec)) {
+            if (ec) break;
+            if (!ent.is_directory(ec)) { ec.clear(); continue; }
+            const std::string nm = ent.path().filename().string();
+            if (!IsHex8String(nm)) continue;
+            const auto ini = ent.path() / "settings.ini";
+            if (std::filesystem::is_regular_file(ini, ec) && !ec) {
+                return ini;
+            }
+            ec.clear();
+            if (fallback_hex_dir.empty() &&
+                (std::filesystem::is_directory(ent.path() / "saves", ec) ||
+                 std::filesystem::is_directory(ent.path() / "storage", ec))) {
+                fallback_hex_dir = ent.path();
+            }
+            ec.clear();
+        }
+        if (!fallback_hex_dir.empty()) {
+            return fallback_hex_dir / "settings.ini";
+        }
+    }
+    return compat_data_dir / "settings.ini";
+}
+
 bool SyncCompatSettingsIni(
     const std::filesystem::path& compat_data_dir,
     const LauncherConfig& cfg,
-    std::string& error_out) {
+    std::string& error_out,
+    const std::filesystem::path& package_dir) {
     if (compat_data_dir.empty()) {
         error_out = "Compatibility data directory is empty.";
         return false;
     }
-    const std::filesystem::path ini_path = compat_data_dir / "settings.ini";
+    const std::filesystem::path ini_path = ResolveCompatSettingsIniPath(compat_data_dir, package_dir);
     std::vector<IniEntry> up;
     auto put_pic = [&](const char* k, const std::string& v) {
         up.push_back({"picture", k, v});
     };
+    auto opt_or_default = [](const std::string& v, std::string_view sentinel) -> std::string {
+        return (v.empty() || v == sentinel) ? "default" : v;
+    };
+    auto tri_or_default = [](const std::string& v) -> std::string {
+        return (v == "on" || v == "off") ? v : "default";
+    };
 
-    put_pic("display_mode", cfg.compat_display_mode == "auto" ? "" : cfg.compat_display_mode);
-    put_pic("hdr", cfg.compat_hdr == "off" ? "off" : cfg.compat_hdr);
-    if (cfg.compat_hdr_peak_nits >= 400) put_pic("hdr_peak_brightness", std::to_string(cfg.compat_hdr_peak_nits));
-    if (cfg.compat_hdr_black_level >= 0) put_pic("hdr_black_level", std::to_string(cfg.compat_hdr_black_level));
-    if (cfg.compat_hdr_brightness >= 0) put_pic("hdr_brightness", std::to_string(cfg.compat_hdr_brightness));
-    if (cfg.compat_hdr_paper_white >= 80) put_pic("hdr_paper_white", std::to_string(cfg.compat_hdr_paper_white));
-    if (cfg.frame_cap >= 20) put_pic("frame_rate", std::to_string(cfg.frame_cap));
-    put_pic("upscaler", cfg.compat_upscaler);
-    put_pic("upscaler_mode", cfg.compat_upscaler_mode == "auto" ? "" : cfg.compat_upscaler_mode);
-    put_pic("upscaler_sharpening", cfg.compat_sharpening == "auto" ? "" : cfg.compat_sharpening);
-    put_pic("upscaler_sharpener", cfg.compat_sharpener);
-    put_pic("ray_reconstruction", cfg.compat_ray_reconstruction);
+    put_pic("display_mode", opt_or_default(cfg.compat_display_mode, "auto"));
+    put_pic("hdr", cfg.compat_hdr.empty() ? "off" : cfg.compat_hdr);
+    put_pic("hdr_peak_brightness", cfg.compat_hdr_peak_nits >= 400 ? std::to_string(cfg.compat_hdr_peak_nits) : "default");
+    put_pic("hdr_black_level", cfg.compat_hdr_black_level >= 0 ? std::to_string(cfg.compat_hdr_black_level) : "default");
+    put_pic("hdr_brightness", cfg.compat_hdr_brightness >= 0 ? std::to_string(cfg.compat_hdr_brightness) : "default");
+    put_pic("hdr_paper_white", cfg.compat_hdr_paper_white >= 80 ? std::to_string(cfg.compat_hdr_paper_white) : "default");
+    put_pic("frame_rate", cfg.frame_cap >= 20 ? std::to_string(cfg.frame_cap) : "default");
+    put_pic("upscaler", cfg.compat_upscaler.empty() ? "off" : cfg.compat_upscaler);
+    put_pic("upscaler_mode", opt_or_default(cfg.compat_upscaler_mode, "auto"));
+    put_pic("upscaler_sharpening", opt_or_default(cfg.compat_sharpening, "auto"));
+    put_pic("upscaler_sharpener", cfg.compat_sharpener.empty() ? "rcas" : cfg.compat_sharpener);
+    put_pic("ray_reconstruction", cfg.compat_ray_reconstruction.empty() ? "off" : cfg.compat_ray_reconstruction);
     put_pic("beer_rr", cfg.compat_max_rt ? "on" : "off");
-    put_pic("neural_rendering", cfg.compat_neural_rendering);
-    put_pic("neural_rendering_scale", cfg.compat_nr_scale);
-    put_pic("nr_intensity", cfg.compat_nr_intensity);
-    put_pic("nr_structure", cfg.compat_nr_structure);
-    put_pic("nr_tone", cfg.compat_nr_tone);
-    put_pic("nr_skin", cfg.compat_nr_skin);
-    put_pic("rr_mode", cfg.compat_rr_mode == "auto" ? "" : cfg.compat_rr_mode);
-    put_pic("rr_preset", cfg.compat_rr_preset == "default" ? "" : cfg.compat_rr_preset);
-    put_pic("exposure", cfg.compat_exposure == "0.0" ? "" : cfg.compat_exposure);
-    put_pic("frame_generation", cfg.compat_frame_generation);
-    if (cfg.compat_frame_generator != "auto") put_pic("frame_generator", cfg.compat_frame_generator);
-    if (cfg.compat_reflex != "auto") put_pic("reflex", cfg.compat_reflex);
+    put_pic("neural_rendering", cfg.compat_neural_rendering.empty() ? "off" : cfg.compat_neural_rendering);
+    put_pic("neural_rendering_scale", cfg.compat_nr_scale.empty() ? "100%" : cfg.compat_nr_scale);
+    put_pic("nr_intensity", cfg.compat_nr_intensity.empty() ? "100%" : cfg.compat_nr_intensity);
+    put_pic("nr_structure", cfg.compat_nr_structure.empty() ? "100%" : cfg.compat_nr_structure);
+    put_pic("nr_tone", cfg.compat_nr_tone.empty() ? "0%" : cfg.compat_nr_tone);
+    put_pic("nr_skin", cfg.compat_nr_skin.empty() ? "auto" : cfg.compat_nr_skin);
+    put_pic("rr_mode", opt_or_default(cfg.compat_rr_mode, "auto"));
+    put_pic("rr_preset", opt_or_default(cfg.compat_rr_preset, "default"));
+    put_pic("exposure", opt_or_default(cfg.compat_exposure, "0.0"));
+    put_pic("frame_generation", cfg.compat_frame_generation.empty() ? "off" : cfg.compat_frame_generation);
+    put_pic("frame_generator", opt_or_default(cfg.compat_frame_generator, "auto"));
+    put_pic("reflex", opt_or_default(cfg.compat_reflex, "auto"));
     put_pic("frame_warp", cfg.compat_frame_warp ? "on" : "off");
-    if (!cfg.compat_frame_warp_reach.empty()) put_pic("frame_warp_reach", cfg.compat_frame_warp_reach);
-    put_pic("texture_detail", cfg.compat_texture_detail);
+    put_pic("frame_warp_reach", cfg.compat_frame_warp_reach.empty() ? "default" : cfg.compat_frame_warp_reach);
+    put_pic("texture_detail", cfg.compat_texture_detail.empty() ? "full" : cfg.compat_texture_detail);
     put_pic("full_reflections", cfg.compat_full_reflections ? "on" : "off");
-    put_pic("depth_of_field", cfg.compat_depth_of_field == "auto" ? "" : cfg.compat_depth_of_field);
-    put_pic("vignette", cfg.compat_vignette == "auto" ? "" : cfg.compat_vignette);
-    put_pic("aim_vignette", cfg.compat_aim_vignette == "auto" ? "" : cfg.compat_aim_vignette);
-    put_pic("dark_edges", cfg.compat_dark_edges == "auto" ? "" : cfg.compat_dark_edges);
-    put_pic("heat_haze", cfg.compat_heat_haze == "auto" ? "" : cfg.compat_heat_haze);
-    put_pic("yellow_filter", cfg.compat_yellow_filter == "auto" ? "" : cfg.compat_yellow_filter);
-    put_pic("draw_scale", cfg.compat_draw_scale == "auto" ? "" : cfg.compat_draw_scale);
-    put_pic("crowd_density", cfg.compat_crowd_density == "auto" ? "" : cfg.compat_crowd_density);
-    put_pic("traffic_density", cfg.compat_traffic_density == "auto" ? "" : cfg.compat_traffic_density);
+    put_pic("depth_of_field", tri_or_default(cfg.compat_depth_of_field));
+    put_pic("vignette", tri_or_default(cfg.compat_vignette));
+    put_pic("aim_vignette", tri_or_default(cfg.compat_aim_vignette));
+    put_pic("dark_edges", tri_or_default(cfg.compat_dark_edges));
+    put_pic("heat_haze", tri_or_default(cfg.compat_heat_haze));
+    put_pic("yellow_filter", opt_or_default(cfg.compat_yellow_filter, "auto"));
+    put_pic("draw_scale", opt_or_default(cfg.compat_draw_scale, "auto"));
+    put_pic("crowd_density", opt_or_default(cfg.compat_crowd_density, "auto"));
+    put_pic("traffic_density", opt_or_default(cfg.compat_traffic_density, "auto"));
     put_pic("first_person", cfg.compat_first_person ? "on" : "off");
-    put_pic("first_person_fov", cfg.compat_first_person_fov >= 70 ? std::to_string(cfg.compat_first_person_fov) : "");
-    put_pic("scaling_mode", cfg.compat_scaling_mode == "auto" ? "" : cfg.compat_scaling_mode);
-    put_pic("taa", cfg.compat_taa == "auto" ? "" : cfg.compat_taa);
-    put_pic("motion_blur", cfg.compat_motion_blur == "auto" ? "" : cfg.compat_motion_blur);
-    put_pic("motion_blur_limit", cfg.compat_motion_blur_limit == "auto" ? "" : cfg.compat_motion_blur_limit);
-    put_pic("motion_blur_scale", cfg.compat_motion_blur_scale == "auto" ? "" : cfg.compat_motion_blur_scale);
-    put_pic("gamma", cfg.compat_gamma >= 0 ? std::to_string(cfg.compat_gamma) : "");
-    put_pic("sync_interval", cfg.compat_sync_interval > 0 ? std::to_string(cfg.compat_sync_interval) : "");
-    put_pic("rain_fix", cfg.compat_rain_fix == "auto" ? "" : cfg.compat_rain_fix);
-    put_pic("panel_scale", cfg.compat_panel_scale == "auto" ? "" : cfg.compat_panel_scale);
-    put_pic("panel_opacity", cfg.compat_panel_opacity == "auto" ? "" : cfg.compat_panel_opacity);
-    put_pic("perf_alerts", cfg.compat_perf_alerts);
+    put_pic("first_person_fov", cfg.compat_first_person_fov >= 70 ? std::to_string(cfg.compat_first_person_fov) : "default");
+    put_pic("scaling_mode", opt_or_default(cfg.compat_scaling_mode, "auto"));
+    put_pic("taa", opt_or_default(cfg.compat_taa, "auto"));
+    put_pic("motion_blur", tri_or_default(cfg.compat_motion_blur));
+    put_pic("motion_blur_limit", opt_or_default(cfg.compat_motion_blur_limit, "auto"));
+    put_pic("motion_blur_scale", opt_or_default(cfg.compat_motion_blur_scale, "auto"));
+    put_pic("gamma", cfg.compat_gamma >= 0 ? std::to_string(cfg.compat_gamma) : "default");
+    put_pic("sync_interval", cfg.compat_sync_interval > 0 ? std::to_string(cfg.compat_sync_interval) : "default");
+    put_pic("rain_fix", tri_or_default(cfg.compat_rain_fix));
+    put_pic("panel_scale", opt_or_default(cfg.compat_panel_scale, "auto"));
+    put_pic("panel_opacity", opt_or_default(cfg.compat_panel_opacity, "auto"));
+    put_pic("perf_alerts", cfg.compat_perf_alerts.empty() ? "auto" : cfg.compat_perf_alerts);
 
     if (cfg.compat_tree_tessellation != "auto") {
         up.push_back({"untested", "tree_tessellation_enabled", cfg.compat_tree_tessellation});
@@ -388,32 +485,179 @@ bool SyncCompatSettingsIni(
 
 bool PullCompatSettingsIni(
     const std::filesystem::path& compat_data_dir,
-    LauncherConfig& cfg) {
-    const std::filesystem::path ini_path = compat_data_dir / "settings.ini";
+    LauncherConfig& cfg,
+    const std::filesystem::path& package_dir) {
+    const std::filesystem::path ini_path = ResolveCompatSettingsIniPath(compat_data_dir, package_dir);
     const auto entries = ReadIniFile(ini_path);
     if (entries.empty()) return false;
     bool changed = false;
     auto set_str = [&](std::string& dst, const std::string& val) {
-        if (!val.empty() && dst != val) { dst = val; changed = true; }
+        if (dst != val) { dst = val; changed = true; }
     };
+    auto set_bool = [&](bool& dst, bool val) {
+        if (dst != val) { dst = val; changed = true; }
+    };
+    auto set_int = [&](int& dst, int val) {
+        if (dst != val) { dst = val; changed = true; }
+    };
+    auto parse_tri = [&](std::string& dst, const std::string& v) {
+        if (IsIniDefault(v)) set_str(dst, "auto");
+        else if (v == "on" || v == "1" || v == "true") set_str(dst, "on");
+        else if (v == "off" || v == "0" || v == "false") set_str(dst, "off");
+    };
+    auto parse_on_off_bool = [&](bool& dst, const std::string& v) {
+        if (v == "on" || v == "1" || v == "true") set_bool(dst, true);
+        else if (v == "off" || v == "0" || v == "false" || IsIniDefault(v)) set_bool(dst, false);
+    };
+    auto has_in = [](const std::string& v, std::initializer_list<const char*> allowed) {
+        for (const char* a : allowed) {
+            if (v == a) return true;
+        }
+        return false;
+    };
+
     for (const auto& e : entries) {
+        const std::string sec = ToLower(e.section);
         const std::string k = ToLower(e.key);
-        const std::string v = ToLower(e.value);
-        if (k == "hdr_black_level") {
-            const int iv = std::clamp(std::atoi(v.c_str()), 0, 100);
-            if (cfg.compat_hdr_black_level != iv) { cfg.compat_hdr_black_level = iv; changed = true; }
+        const std::string v = ToLower(Trim(e.value));
+        if (k == "display_mode") {
+            if (IsIniDefault(v)) set_str(cfg.compat_display_mode, "auto");
+            else if (has_in(v, {"windowed", "borderless", "fullscreen"})) set_str(cfg.compat_display_mode, v);
+        } else if (k == "hdr") {
+            if (IsIniDefault(v) || v == "off" || v == "0") set_str(cfg.compat_hdr, "off");
+            else if (v == "on" || v == "hdr10" || v == "1") set_str(cfg.compat_hdr, "on");
+            else if (v == "renodx" || v == "2") set_str(cfg.compat_hdr, "renodx");
+        } else if (k == "hdr_peak_brightness") {
+            int iv = 0;
+            if (IsIniDefault(v)) set_int(cfg.compat_hdr_peak_nits, 0);
+            else if (ParseStrictInt(v, iv) && iv >= 400 && iv <= 4000) set_int(cfg.compat_hdr_peak_nits, iv);
+        } else if (k == "hdr_black_level") {
+            int iv = 0;
+            if (IsIniDefault(v)) set_int(cfg.compat_hdr_black_level, -1);
+            else if (ParseStrictInt(v, iv)) set_int(cfg.compat_hdr_black_level, std::clamp(iv, 0, 100));
         } else if (k == "hdr_brightness") {
-            const int iv = std::clamp(std::atoi(v.c_str()), 0, 100);
-            if (cfg.compat_hdr_brightness != iv) { cfg.compat_hdr_brightness = iv; changed = true; }
+            int iv = 0;
+            if (IsIniDefault(v)) set_int(cfg.compat_hdr_brightness, -1);
+            else if (ParseStrictInt(v, iv)) set_int(cfg.compat_hdr_brightness, std::clamp(iv, 0, 100));
+        } else if (k == "hdr_paper_white") {
+            int iv = 0;
+            if (IsIniDefault(v)) set_int(cfg.compat_hdr_paper_white, 0);
+            else if (ParseStrictInt(v, iv) && iv >= 80 && iv <= 500) set_int(cfg.compat_hdr_paper_white, iv);
+        } else if (k == "frame_rate") {
+            int iv = 0;
+            if (IsIniDefault(v)) set_int(cfg.frame_cap, -1);
+            else if (ParseStrictInt(v, iv) && iv >= 1 && iv <= 1000) set_int(cfg.frame_cap, iv);
+        } else if (k == "upscaler") {
+            if (IsIniDefault(v) || v == "off" || v == "0") set_str(cfg.compat_upscaler, "off");
+            else if (has_in(v, {"dlss", "fsr", "xess"})) set_str(cfg.compat_upscaler, v);
+        } else if (k == "upscaler_mode") {
+            if (IsIniDefault(v) || v == "auto") set_str(cfg.compat_upscaler_mode, "auto");
+            else if (has_in(v, {"native", "ultra quality", "quality", "balanced", "performance", "ultra performance"}))
+                set_str(cfg.compat_upscaler_mode, v);
+        } else if (k == "upscaler_sharpening") {
+            if (IsIniDefault(v)) set_str(cfg.compat_sharpening, "auto");
+            else if (v == "1.0") set_str(cfg.compat_sharpening, "1");
+            else set_str(cfg.compat_sharpening, v);
+        } else if (k == "upscaler_sharpener") {
+            if (IsIniDefault(v) || v == "rcas") set_str(cfg.compat_sharpener, "rcas");
+            else if (v == "cas") set_str(cfg.compat_sharpener, "cas");
+        } else if (k == "ray_reconstruction") {
+            if (IsIniDefault(v) || v == "off") set_str(cfg.compat_ray_reconstruction, "off");
+            else if (v == "on" || v == "force on") set_str(cfg.compat_ray_reconstruction, v);
+        } else if (k == "beer_rr") {
+            parse_on_off_bool(cfg.compat_max_rt, v);
+        } else if (k == "neural_rendering") {
+            if (IsIniDefault(v) || v == "off") set_str(cfg.compat_neural_rendering, "off");
+            else if (v == "on" || v == "force on") set_str(cfg.compat_neural_rendering, v);
+        } else if (k == "neural_rendering_scale") {
+            set_str(cfg.compat_nr_scale, IsIniDefault(v) ? "100%" : v);
+        } else if (k == "nr_intensity") {
+            set_str(cfg.compat_nr_intensity, IsIniDefault(v) ? "100%" : v);
+        } else if (k == "nr_structure") {
+            set_str(cfg.compat_nr_structure, IsIniDefault(v) ? "100%" : v);
+        } else if (k == "nr_tone") {
+            set_str(cfg.compat_nr_tone, IsIniDefault(v) ? "0%" : v);
+        } else if (k == "nr_skin") {
+            set_str(cfg.compat_nr_skin, IsIniDefault(v) ? "auto" : v);
+        } else if (k == "rr_mode") {
+            if (IsIniDefault(v) || v == "auto") set_str(cfg.compat_rr_mode, "auto");
+            else if (has_in(v, {"native", "ultra quality", "quality", "balanced", "performance", "ultra performance"}))
+                set_str(cfg.compat_rr_mode, v);
+        } else if (k == "rr_preset") {
+            if (IsIniDefault(v) || v == "auto") set_str(cfg.compat_rr_preset, "default");
+            else set_str(cfg.compat_rr_preset, v);
+        } else if (k == "exposure") {
+            set_str(cfg.compat_exposure, IsIniDefault(v) ? "0.0" : v);
+        } else if (k == "frame_generation") {
+            if (IsIniDefault(v) || v == "off") set_str(cfg.compat_frame_generation, "off");
+            else if (has_in(v, {"2x", "3x", "4x"})) set_str(cfg.compat_frame_generation, v);
+        } else if (k == "frame_generator") {
+            if (IsIniDefault(v) || v == "auto") set_str(cfg.compat_frame_generator, "auto");
+            else if (has_in(v, {"dlss", "fsr", "xess"})) set_str(cfg.compat_frame_generator, v);
+        } else if (k == "reflex") {
+            if (IsIniDefault(v) || v == "auto") set_str(cfg.compat_reflex, "auto");
+            else if (has_in(v, {"off", "on", "boost"})) set_str(cfg.compat_reflex, v);
+        } else if (k == "frame_warp") {
+            parse_on_off_bool(cfg.compat_frame_warp, v);
+        } else if (k == "frame_warp_reach") {
+            set_str(cfg.compat_frame_warp_reach, IsIniDefault(v) ? "1.9" : v);
+        } else if (k == "texture_detail") {
+            if (IsIniDefault(v) || v == "full") set_str(cfg.compat_texture_detail, "full");
+            else set_str(cfg.compat_texture_detail, v);
+        } else if (k == "full_reflections") {
+            parse_on_off_bool(cfg.compat_full_reflections, v);
+        } else if (k == "depth_of_field") {
+            parse_tri(cfg.compat_depth_of_field, v);
+        } else if (k == "vignette") {
+            parse_tri(cfg.compat_vignette, v);
+        } else if (k == "aim_vignette") {
+            parse_tri(cfg.compat_aim_vignette, v);
+        } else if (k == "dark_edges") {
+            parse_tri(cfg.compat_dark_edges, v);
+        } else if (k == "heat_haze") {
+            parse_tri(cfg.compat_heat_haze, v);
+        } else if (k == "yellow_filter") {
+            set_str(cfg.compat_yellow_filter, IsIniDefault(v) ? "auto" : v);
+        } else if (k == "draw_scale") {
+            set_str(cfg.compat_draw_scale, IsIniDefault(v) ? "auto" : v);
+        } else if (k == "crowd_density") {
+            set_str(cfg.compat_crowd_density, IsIniDefault(v) ? "auto" : v);
+        } else if (k == "traffic_density") {
+            set_str(cfg.compat_traffic_density, IsIniDefault(v) ? "auto" : v);
+        } else if (k == "first_person") {
+            parse_on_off_bool(cfg.compat_first_person, v);
+        } else if (k == "first_person_fov") {
+            int iv = 0;
+            if (IsIniDefault(v)) set_int(cfg.compat_first_person_fov, 0);
+            else if (ParseStrictInt(v, iv) && iv >= 70 && iv <= 120) set_int(cfg.compat_first_person_fov, iv);
+        } else if (k == "scaling_mode") {
+            set_str(cfg.compat_scaling_mode, IsIniDefault(v) ? "auto" : v);
+        } else if (k == "taa") {
+            set_str(cfg.compat_taa, IsIniDefault(v) ? "auto" : v);
+        } else if (k == "motion_blur") {
+            parse_tri(cfg.compat_motion_blur, v);
+        } else if (k == "motion_blur_limit") {
+            set_str(cfg.compat_motion_blur_limit, IsIniDefault(v) ? "auto" : v);
+        } else if (k == "motion_blur_scale") {
+            set_str(cfg.compat_motion_blur_scale, IsIniDefault(v) ? "auto" : v);
         } else if (k == "gamma") {
-            const int iv = std::clamp(std::atoi(v.c_str()), 0, 30);
-            if (cfg.compat_gamma != iv) { cfg.compat_gamma = iv; changed = true; }
+            int iv = 0;
+            if (IsIniDefault(v)) set_int(cfg.compat_gamma, -1);
+            else if (ParseStrictInt(v, iv)) set_int(cfg.compat_gamma, std::clamp(iv, 0, 30));
+        } else if (k == "sync_interval") {
+            int iv = 0;
+            if (IsIniDefault(v)) set_int(cfg.compat_sync_interval, 0);
+            else if (ParseStrictInt(v, iv) && iv >= 1 && iv <= 4) set_int(cfg.compat_sync_interval, iv);
+        } else if (k == "rain_fix") {
+            parse_tri(cfg.compat_rain_fix, v);
+        } else if (k == "panel_scale") {
+            set_str(cfg.compat_panel_scale, IsIniDefault(v) ? "auto" : v);
+        } else if (k == "panel_opacity") {
+            set_str(cfg.compat_panel_opacity, IsIniDefault(v) ? "auto" : v);
         } else if (k == "perf_alerts" && (v == "auto" || v == "always" || v == "off")) {
             set_str(cfg.compat_perf_alerts, v);
-        } else if (k == "panel_scale") {
-            set_str(cfg.compat_panel_scale, v);
-        } else if (k == "panel_opacity") {
-            set_str(cfg.compat_panel_opacity, v);
+        } else if (sec == "untested" && k == "tree_tessellation_enabled") {
+            parse_tri(cfg.compat_tree_tessellation, v);
         }
     }
     return changed;

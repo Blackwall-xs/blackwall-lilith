@@ -719,19 +719,19 @@ int main() {
         SX_REQUIRE(find_cenv("BWCOMPAT_SMOOTH_FRAME_PACING") == "1");
         SX_REQUIRE(find_cenv("BWCOMPAT_HIDE_PIPELINE_BANNER") == "1");
         SX_REQUIRE(find_cenv("BWCOMPAT_PERF_OVERLAY") == "1");
-        SX_REQUIRE(find_cenv("BWCOMPAT_PANEL_SCALE") == "125%");
+        SX_REQUIRE(find_cenv("BWCOMPAT_PANEL_SCALE") == "__UNSET__");
         SX_REQUIRE(find_cenv("BWCOMPAT_PANEL_CORNER") == "top-right");
         SX_REQUIRE(find_cenv("BWCOMPAT_GAME_LANGUAGE") == "pt-PT");
         SX_REQUIRE(find_cenv("BWCOMPAT_DLSS_PRESET") == "k");
-        SX_REQUIRE(find_cenv("BWCOMPAT_DLSS_RR_PRESET") == "j");
-        SX_REQUIRE(find_cenv("BWCOMPAT_DLSS_RR_SCALE") == "balanced");
+        SX_REQUIRE(find_cenv("BWCOMPAT_DLSS_RR_PRESET") == "__UNSET__");
+        SX_REQUIRE(find_cenv("BWCOMPAT_DLSS_RR_SCALE") == "__UNSET__");
         SX_REQUIRE(find_cenv("BWCOMPAT_DLSS_INT8") == "auto-precision");
         SX_REQUIRE(find_cenv("BWCOMPAT_DLSS_INT8_FG_ENGINE") == "xess");
         SX_REQUIRE(find_cenv("BWCOMPAT_FSR_PATH") == "C:\\Runtimes\\fsr");
         SX_REQUIRE(find_cenv("BWCOMPAT_XESS_PATH") == "C:\\Runtimes\\xess");
         SX_REQUIRE(find_cenv("BWCOMPAT_NO_MODS") == "1");
-        SX_REQUIRE(find_cenv("BWCOMPAT_FRAME_WARP_MAX_DEG") == "2.5");
-        SX_REQUIRE(find_cenv("BWCOMPAT_NEURAL_RENDERING") == "on");
+        SX_REQUIRE(find_cenv("BWCOMPAT_FRAME_WARP_MAX_DEG") == "__UNSET__");
+        SX_REQUIRE(find_cenv("BWCOMPAT_NEURAL_RENDERING") == "__UNSET__");
         SX_REQUIRE(find_cenv("BWCOMPAT_SHADOW_FIX") == "1");
         SX_REQUIRE(find_cenv("BWCOMPAT_KILLS_GO_ON") == "all");
         SX_REQUIRE(find_cenv("BWCOMPAT_STEADY_INDIRECT_LIGHT") == "1");
@@ -760,19 +760,21 @@ int main() {
         SX_REQUIRE(find_cenv("BWCOMPAT_GAME_DIR") == "C:\\Games\\Title");
         SX_REQUIRE(find_cenv("BWCOMPAT_CACHE_DIR") == (compat_prof / "cache").string());
         SX_REQUIRE(find_cenv("BWCOMPAT_DATA_DIR") == (compat_prof / "data").string());
-        SX_REQUIRE(find_cenv("BWCOMPAT_FRAME_RATE") == "60");
+        // F10-editable settings go through settings.ini, not env vars, so F10 stays unlocked.
+        SX_REQUIRE(find_cenv("BWCOMPAT_FRAME_RATE") == "__UNSET__");
+        SX_REQUIRE(find_cenv("BWCOMPAT_HDR") == "__UNSET__");
+        SX_REQUIRE(find_cenv("BWCOMPAT_HDR_PAPER_WHITE") == "__UNSET__");
+        SX_REQUIRE(find_cenv("BWCOMPAT_UPSCALER") == "__UNSET__");
+        SX_REQUIRE(find_cenv("BWCOMPAT_UPSCALER_SCALE") == "__UNSET__");
+        SX_REQUIRE(find_cenv("BWCOMPAT_FRAME_GENERATION") == "__UNSET__");
+        SX_REQUIRE(find_cenv("BWCOMPAT_FRAME_GENERATOR") == "__UNSET__");
+        SX_REQUIRE(find_cenv("BWCOMPAT_REFLEX") == "__UNSET__");
+        SX_REQUIRE(find_cenv("BWCOMPAT_DRAW_SCALE") == "__UNSET__");
+        // Launch-only / non-F10 settings still pass through env.
         SX_REQUIRE(find_cenv("BWCOMPAT_RESOLUTION") == "2560x1440");
-        SX_REQUIRE(find_cenv("BWCOMPAT_HDR") == "renodx");
-        SX_REQUIRE(find_cenv("BWCOMPAT_HDR_PAPER_WHITE") == "200");
         SX_REQUIRE(find_cenv("BWCOMPAT_HDR_PEAK_NITS") == "1000");
         SX_REQUIRE(find_cenv("BWCOMPAT_ULTRAWIDE") == "1");
-        SX_REQUIRE(find_cenv("BWCOMPAT_UPSCALER") == "fsr");
-        SX_REQUIRE(find_cenv("BWCOMPAT_UPSCALER_SCALE") == "quality");
-        SX_REQUIRE(find_cenv("BWCOMPAT_FRAME_GENERATION") == "2x");
-        SX_REQUIRE(find_cenv("BWCOMPAT_FRAME_GENERATOR") == "fsr");
-        SX_REQUIRE(find_cenv("BWCOMPAT_REFLEX") == "boost");
         SX_REQUIRE(find_cenv("BWCOMPAT_ANISO_16") == "1");
-        SX_REQUIRE(find_cenv("BWCOMPAT_DRAW_SCALE") == "125%");
         SX_REQUIRE(find_cenv("BWCOMPAT_CACHE_MAX_GB") == "20");
         SX_REQUIRE(find_cenv("BWCOMPAT_DS_HAPTICS") == "on");
         SX_REQUIRE(find_cenv("BWCOMPAT_USER_EXTRA") == "keep");
@@ -828,15 +830,40 @@ int main() {
         {
             TempDirGuard itmp("compat_ini");
             const std::filesystem::path data_dir = itmp.path / "data";
+            const std::filesystem::path pkg_dir = itmp.path / "pkg";
+            WriteTextFile(pkg_dir / "MicrosoftGame.config",
+                          "<Game configVersion=\"1\"><TitleId>7952987A</TitleId></Game>");
+            const auto expected_ini = data_dir / "7952987A" / "settings.ini";
+            SX_REQUIRE(lilith::ResolveCompatSettingsIniPath(data_dir, pkg_dir) == expected_ini);
             std::string ierr;
-            SX_REQUIRE(lilith::SyncCompatSettingsIni(data_dir, ccfg, ierr));
-            SX_REQUIRE(std::filesystem::exists(data_dir / "settings.ini"));
-            const std::string ini_text = ReadTextFile(data_dir / "settings.ini");
+            SX_REQUIRE(lilith::SyncCompatSettingsIni(data_dir, ccfg, ierr, pkg_dir));
+            SX_REQUIRE(std::filesystem::exists(expected_ini));
+            const std::string ini_text = ReadTextFile(expected_ini);
+            SX_REQUIRE(ini_text.find("frame_rate = 60") != std::string::npos);
+            SX_REQUIRE(ini_text.find("upscaler = fsr") != std::string::npos);
+            SX_REQUIRE(ini_text.find("upscaler_mode = quality") != std::string::npos);
             SX_REQUIRE(ini_text.find("hdr_black_level = 35") != std::string::npos);
             SX_REQUIRE(ini_text.find("hdr_brightness = 60") != std::string::npos);
             SX_REQUIRE(ini_text.find("gamma = 14") != std::string::npos);
             SX_REQUIRE(ini_text.find("first_person_fov = 95") != std::string::npos);
             SX_REQUIRE(ini_text.find("neural_rendering = on") != std::string::npos);
+            SX_REQUIRE(ini_text.find("= \n") == std::string::npos);
+            // Existing 8-hex dir fallback when package_dir is empty.
+            SX_REQUIRE(lilith::ResolveCompatSettingsIniPath(data_dir) == expected_ini);
+            // PullCompatSettingsIni brings F10 changes back into LauncherConfig.
+            WriteTextFile(expected_ini,
+                          "[picture]\nframe_rate = 120\nupscaler = dlss\nupscaler_mode = balanced\n"
+                          "frame_generation = off\ndraw_scale = 75%\nfirst_person = on\nvignette = default\n");
+            lilith::LauncherConfig pulled;
+            pulled.compat_vignette = "off";
+            SX_REQUIRE(lilith::PullCompatSettingsIni(data_dir, pulled, pkg_dir));
+            SX_REQUIRE(pulled.frame_cap == 120);
+            SX_REQUIRE(pulled.compat_upscaler == "dlss");
+            SX_REQUIRE(pulled.compat_upscaler_mode == "balanced");
+            SX_REQUIRE(pulled.compat_frame_generation == "off");
+            SX_REQUIRE(pulled.compat_draw_scale == "75%");
+            SX_REQUIRE(pulled.compat_first_person);
+            SX_REQUIRE(pulled.compat_vignette == "auto");
 
             // bindings.ini round-trip.
             const std::filesystem::path bpath = data_dir / "bindings.ini";

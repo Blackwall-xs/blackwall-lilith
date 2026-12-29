@@ -420,9 +420,9 @@ EnvBuildResult BuildChildEnvironment(
         } else if (cfg.compat_renderer == "translated") {
             result.env.emplace_back("BWCOMPAT_ENGINE", "classic");
         }
-        if (cfg.frame_cap >= 0) {
-            result.env.emplace_back("BWCOMPAT_FRAME_RATE", std::to_string(cfg.frame_cap));
-        }
+        // F10-editable settings live in data/<TITLE_ID>/settings.ini (synced by
+        // SyncCompatSettingsIni and pulled back on exit by PullCompatSettingsIni)
+        // so bwcompat leaves every F10 row unlocked instead of showing `env`.
         auto emit_if_not = [&](const char* key, const std::string& val, std::string_view skip_val) {
             if (!val.empty() && val != skip_val) {
                 result.env.emplace_back(key, val);
@@ -462,8 +462,9 @@ EnvBuildResult BuildChildEnvironment(
         if (!cfg.compat_bindings_path.empty()) {
             result.env.emplace_back("BWCOMPAT_MNK_BINDINGS", cfg.compat_bindings_path);
         }
+        // BWCOMPAT_RESOLUTION stays env-driven because bwcompat's output_size()
+        // and unlisted-resolution ultrawide patcher read it only from env.
         emit_if_not("BWCOMPAT_RESOLUTION", cfg.compat_resolution, "auto");
-        emit_if_not("BWCOMPAT_DISPLAY_MODE", cfg.compat_display_mode, "auto");
         emit_if_not("BWCOMPAT_VSYNC", cfg.compat_vsync, "auto");
         if (cfg.compat_allow_tearing == "off") {
             result.env.emplace_back("BWCOMPAT_NO_TEARING", "1");
@@ -471,63 +472,27 @@ EnvBuildResult BuildChildEnvironment(
             result.env.emplace_back("BWCOMPAT_NO_TEARING", "0");
         }
         emit_tri_01("BWCOMPAT_SMOOTH_FRAME_PACING", cfg.compat_smooth_frame_pacing);
-        emit_if_not("BWCOMPAT_HDR", cfg.compat_hdr, "off");
-        if (cfg.compat_hdr_paper_white > 0) {
-            result.env.emplace_back("BWCOMPAT_HDR_PAPER_WHITE", std::to_string(cfg.compat_hdr_paper_white));
-        }
         if (cfg.compat_hdr_peak_nits > 0) {
             result.env.emplace_back("BWCOMPAT_HDR_PEAK_NITS", std::to_string(cfg.compat_hdr_peak_nits));
         }
         emit_bool("BWCOMPAT_ULTRAWIDE", cfg.compat_ultrawide);
         emit_bool("BWCOMPAT_HIDE_PIPELINE_BANNER", cfg.compat_hide_pipeline_banner);
         emit_bool("BWCOMPAT_PERF_OVERLAY", cfg.compat_perf_overlay);
-        emit_if_not("BWCOMPAT_PANEL_SCALE", cfg.compat_panel_scale, "auto");
-        emit_if_not("BWCOMPAT_PANEL_OPACITY", cfg.compat_panel_opacity, "auto");
         emit_if_not("BWCOMPAT_PANEL_CORNER", cfg.compat_panel_corner, "auto");
         emit_if_not("BWCOMPAT_OVERLAY_THEME", cfg.compat_overlay_theme, "blackwall");
         emit_if_not("BWCOMPAT_GAME_LANGUAGE", cfg.compat_game_language, "auto");
-        emit_if_not("BWCOMPAT_UPSCALER", cfg.compat_upscaler, "off");
-        emit_if_not("BWCOMPAT_UPSCALER_SCALE", cfg.compat_upscaler_mode, "auto");
         emit_if_not("BWCOMPAT_DLSS_PRESET", cfg.compat_dlss_preset, "default");
-        emit_if_not("BWCOMPAT_DLSS_RR_PRESET", cfg.compat_rr_preset, "default");
-        emit_if_not("BWCOMPAT_DLSS_RR_SCALE", cfg.compat_rr_mode, "auto");
         emit_if_not("BWCOMPAT_DLSS_INT8", cfg.compat_dlss_int8, "off");
         if (cfg.compat_dlss_int8 != "off" && cfg.compat_dlss_int8_fg_engine == "xess") {
             result.env.emplace_back("BWCOMPAT_DLSS_INT8_FG_ENGINE", "xess");
         }
-        emit_if_not("BWCOMPAT_SHARPENING", cfg.compat_sharpening, "auto");
-        if (cfg.compat_sharpener != "rcas" && !cfg.compat_sharpener.empty()) {
-            result.env.emplace_back("BWCOMPAT_SHARPENER", cfg.compat_sharpener);
-        }
-        emit_if_not("BWCOMPAT_FRAME_GENERATION", cfg.compat_frame_generation, "off");
-        emit_if_not("BWCOMPAT_FRAME_GENERATOR", cfg.compat_frame_generator, "auto");
-        emit_if_not("BWCOMPAT_REFLEX", cfg.compat_reflex, "auto");
-        if (cfg.compat_frame_warp && !cfg.compat_frame_warp_reach.empty() && cfg.compat_frame_warp_reach != "1.9") {
-            result.env.emplace_back("BWCOMPAT_FRAME_WARP_MAX_DEG", cfg.compat_frame_warp_reach);
-        }
-        emit_if_not("BWCOMPAT_RR", cfg.compat_ray_reconstruction, "off");
-        emit_bool("BWCOMPAT_RR_RAW_TITLE", cfg.compat_max_rt);
-        emit_if_not("BWCOMPAT_NEURAL_RENDERING", cfg.compat_neural_rendering, "off");
-        emit_if_not("BWCOMPAT_TEXTURE_DETAIL", cfg.compat_texture_detail, "full");
         emit_bool("BWCOMPAT_ANISO_16", cfg.compat_aniso_16);
-        emit_bool("BWCOMPAT_FULL_REFLECTIONS", cfg.compat_full_reflections);
-        emit_if_not("BWCOMPAT_DRAW_SCALE", cfg.compat_draw_scale, "auto");
-        emit_if_not("BWCOMPAT_CROWD_DENSITY", cfg.compat_crowd_density, "auto");
-        emit_if_not("BWCOMPAT_TRAFFIC_DENSITY", cfg.compat_traffic_density, "auto");
-        emit_if_not("BWCOMPAT_DEPTH_OF_FIELD", cfg.compat_depth_of_field, "auto");
-        emit_if_not("BWCOMPAT_VIGNETTE", cfg.compat_vignette, "auto");
-        emit_if_not("BWCOMPAT_AIM_VIGNETTE", cfg.compat_aim_vignette, "auto");
-        emit_if_not("BWCOMPAT_DARK_EDGES", cfg.compat_dark_edges, "auto");
-        emit_if_not("BWCOMPAT_HEAT_HAZE", cfg.compat_heat_haze, "auto");
-        emit_if_not("BWCOMPAT_YELLOW_FILTER", cfg.compat_yellow_filter, "auto");
-        emit_if_not("BWCOMPAT_RAIN_FIX", cfg.compat_rain_fix, "auto");
         emit_tri_01("BWCOMPAT_WEATHER_FIX", cfg.compat_weather_fix);
         emit_bool("BWCOMPAT_SHADOW_FIX", cfg.compat_shadow_fix);
         if (cfg.compat_amd_foliage_fix) {
             result.env.emplace_back("BWCOMPAT_KILLS_GO_ON", "all");
         }
         emit_bool("BWCOMPAT_STEADY_INDIRECT_LIGHT", cfg.compat_steady_light);
-        emit_bool("BWCOMPAT_FIRST_PERSON", cfg.compat_first_person);
         if (cfg.compat_tree_tessellation == "on") {
             result.env.emplace_back("BWCOMPAT_TREE_TESSELLATION_ALLOW", "1");
         }
