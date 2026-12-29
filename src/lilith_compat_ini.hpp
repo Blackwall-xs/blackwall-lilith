@@ -154,10 +154,38 @@ bool SetAllModsDisabledMarker(const std::filesystem::path& mods_dir, bool disabl
 
 // --- Saves Backup Manager ---
 
+struct SaveSlotEntry {
+    std::string display_name;
+    std::string folder_name;
+    std::filesystem::path full_path;
+    std::string time_str;
+    std::uint64_t bytes = 0;
+    bool is_dir = false;
+    bool is_story_slot = false;
+};
+
+struct SaveOverview {
+    std::filesystem::path saves_dir;
+    int slot_count = 0;
+    std::string latest_slot_name;
+    std::string latest_time_str;
+    std::vector<SaveSlotEntry> slots;
+};
+
+// Resolves `<compat_data_dir>/<8-hex-title-id>/saves` when present,
+// otherwise returns `compat_data_dir`.
+std::filesystem::path ResolveCompatSavesDir(const std::filesystem::path& compat_data_dir);
+
+// Scans story save slots (e.g. `SARC0015~<hash>`) inside `saves_dir`.
+SaveOverview ScanCompatSaveOverview(const std::filesystem::path& saves_dir);
+
 struct SaveBackupEntry {
     std::string id;
+    std::string reason;
+    std::string created_str;
     std::filesystem::path path;
     std::size_t file_count = 0;
+    int slot_count = 0;
     std::uint64_t bytes = 0;
 };
 

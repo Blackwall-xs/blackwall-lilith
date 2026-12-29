@@ -794,6 +794,164 @@ bool SetAllModsDisabledMarker(const std::filesystem::path& mods_dir, bool disabl
     return true;
 }
 
+namespace {
+
+bool IsHex8DirName(std::string_view name) {
+    if (name.size() != 8) return false;
+    for (char c : name) {
+        if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+    }
+    return true;
+}
+
+std::string FormatFileTimeUtc(const std::filesystem::file_time_type& ft) {
+    const auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+        ft - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+    const std::time_t tt = std::chrono::system_clock::to_time_t(sctp);
+    std::tm tm_buf{};
+#if defined(_WIN32)
+    localtime_s(&tm_buf, &tt);
+#else
+    localtime_r(&tt, &tm_buf);
+#endif
+    char out[64] = {};
+    std::snprintf(out, sizeof(out), "%04d-%02d-%02d %02d:%02d",
+                  tm_buf.tm_year + 1900, tm_buf.tm_mon + 1, tm_buf.tm_mday,
+                  tm_buf.tm_hour, tm_buf.tm_min);
+    return out;
+}
+
+std::string StripContainerHash(std::string_view name) {
+    const std::size_t tilde = name.find('~');
+    return std::string(tilde == std::string_view::npos ? name : name.substr(0, tilde));
+}
+
+bool IsStorySlotName(std::string_view name) {
+    if (name.size() < 4) return false;
+    return name.rfind("SARC", 0) == 0 || name.rfind("sarc", 0) == 0;
+}
+
+std::string InferBackupReason(const std::string& id) {
+    if (id.rfind("before-restore-", 0) == 0) return "Before restore";
+    if (id.rfind("before-delete-", 0) == 0) return "Before delete";
+    if (id.rfind("before-import-", 0) == 0) return "Before import";
+    if (id.rfind("saves-", 0) == 0) return "Manual backup";
+    return id;
+}
+
+}  // namespace
+
+std::filesystem::path ResolveCompatSavesDir(const std::filesystem::path& compat_data_dir) {
+    std::error_code ec;
+    if (compat_data_dir.empty() || !std::filesystem::exists(compat_data_dir, ec) ||
+        !std::filesystem::is_directory(compat_data_dir, ec)) {
+        return compat_data_dir;
+    }
+    for (const auto& ent : std::filesystem::directory_iterator(compat_data_dir, ec)) {
+        if (ec) break;
+        if (!ent.is_directory(ec)) continue;
+        const std::string nm = ent.path().filename().string();
+        if (IsHex8DirName(nm)) {
+            const auto candidate = ent.path() / "saves";
+            if (std::filesystem::exists(candidate, ec) && std::filesystem::is_directory(candidate, ec)) {
+                return candidate;
+            }
+        }
+    }
+    return compat_data_dir;
+}
+
+SaveOverview ScanCompatSaveOverview(const std::filesystem::path& saves_dir) {
+    SaveOverview ov;
+    ov.saves_dir = saves_dir;
+    std::error_code ec;
+    if (saves_dir.empty() || !std::filesystem::exists(saves_dir, ec) ||
+        !std::filesystem::is_directory(saves_dir, ec)) {
+        return ov;
+    }
+
+    // Look up to 3 levels deep for container folders (e.g. saves/<xuid>/<title-guid>/SARC0015~hash).
+    std::filesystem::file_time_type newest_time{};
+    bool has_newest = false;
+    std::vector<SaveSlotEntry> story_slots;
+    for (auto it = std::filesystem::recursive_directory_iterator(
+             saves_dir, std::filesystem::directory_options::skip_permission_denied, ec);
+         it != std::filesystem::recursive_directory_iterator(); ++it) {
+        if (ec) { ec.clear(); continue; }
+        if (it.depth() > 3) { it.disable_recursion_pending(); continue; }
+        if (!it->is_directory(ec)) continue;
+        const std::string fn = it->path().filename().string();
+        if (!IsStorySlotName(fn)) continue;
+        it.disable_recursion_pending();
+        const CacheStats st = MeasureDirectoryStats(it->path(), 200);
+        std::filesystem::file_time_type mt = it->last_write_time(ec);
+        if (ec) { ec.clear(); mt = {}; }
+        // Check inner files for most accurate save timestamp.
+        for (const auto& inner : std::filesystem::recursive_directory_iterator(
+                 it->path(), std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (ec) { ec.clear(); continue; }
+            if (!inner.is_regular_file(ec)) continue;
+            const auto fmt = inner.last_write_time(ec);
+            if (!ec && fmt > mt) mt = fmt;
+            ec.clear();
+        }
+        SaveSlotEntry slot;
+        slot.display_name = StripContainerHash(fn);
+        slot.folder_name = fn;
+        slot.full_path = it->path();
+        slot.time_str = FormatFileTimeUtc(mt);
+        slot.bytes = st.total_bytes;
+        slot.is_dir = true;
+        slot.is_story_slot = true;
+        story_slots.push_back(slot);
+        if (!has_newest || mt > newest_time) {
+            has_newest = true;
+            newest_time = mt;
+            ov.latest_slot_name = slot.display_name;
+            ov.latest_time_str = slot.time_str;
+        }
+    }
+
+    if (!story_slots.empty()) {
+        std::sort(story_slots.begin(), story_slots.end(), [](const SaveSlotEntry& a, const SaveSlotEntry& b) {
+            return a.time_str > b.time_str;
+        });
+        ov.slot_count = static_cast<int>(story_slots.size());
+        ov.slots = std::move(story_slots);
+        return ov;
+    }
+
+    // Fallback: list top-level entries for generic save folders.
+    for (const auto& ent : std::filesystem::directory_iterator(saves_dir, ec)) {
+        if (ec) break;
+        SaveSlotEntry slot;
+        slot.folder_name = ent.path().filename().string();
+        slot.display_name = slot.folder_name;
+        slot.full_path = ent.path();
+        slot.is_dir = ent.is_directory(ec);
+        std::filesystem::file_time_type mt = ent.last_write_time(ec);
+        if (ec) { ec.clear(); mt = {}; }
+        slot.time_str = FormatFileTimeUtc(mt);
+        if (slot.is_dir) {
+            slot.bytes = MeasureDirectoryStats(ent.path(), 200).total_bytes;
+        } else if (ent.is_regular_file(ec)) {
+            slot.bytes = static_cast<std::uint64_t>(ent.file_size(ec));
+        }
+        if (!has_newest || mt > newest_time) {
+            has_newest = true;
+            newest_time = mt;
+            ov.latest_slot_name = slot.display_name;
+            ov.latest_time_str = slot.time_str;
+        }
+        ov.slots.push_back(std::move(slot));
+    }
+    ov.slot_count = static_cast<int>(ov.slots.size());
+    std::sort(ov.slots.begin(), ov.slots.end(), [](const SaveSlotEntry& a, const SaveSlotEntry& b) {
+        return a.time_str > b.time_str;
+    });
+    return ov;
+}
+
 std::vector<SaveBackupEntry> ListSaveBackups(const std::filesystem::path& backups_dir) {
     std::vector<SaveBackupEntry> out;
     std::error_code ec;
@@ -803,8 +961,20 @@ std::vector<SaveBackupEntry> ListSaveBackups(const std::filesystem::path& backup
     for (const auto& ent : std::filesystem::directory_iterator(backups_dir, ec)) {
         if (ec) break;
         if (!ent.is_directory(ec)) continue;
+        const std::string id = ent.path().filename().string();
         const CacheStats st = MeasureDirectoryStats(ent.path(), 5000);
-        out.push_back({ent.path().filename().string(), ent.path(), st.file_count, st.total_bytes});
+        const SaveOverview ov = ScanCompatSaveOverview(ent.path());
+        std::filesystem::file_time_type mt = ent.last_write_time(ec);
+        if (ec) { ec.clear(); mt = {}; }
+        SaveBackupEntry entry;
+        entry.id = id;
+        entry.reason = InferBackupReason(id);
+        entry.created_str = FormatFileTimeUtc(mt);
+        entry.path = ent.path();
+        entry.file_count = st.file_count;
+        entry.slot_count = ov.slot_count;
+        entry.bytes = st.total_bytes;
+        out.push_back(std::move(entry));
     }
     std::sort(out.begin(), out.end(), [](const SaveBackupEntry& a, const SaveBackupEntry& b) {
         return a.id > b.id;

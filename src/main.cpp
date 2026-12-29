@@ -761,12 +761,6 @@ void OpenDirectoryInExplorer(const std::filesystem::path& dir) {
 #endif
 }
 
-struct DirEntrySummary {
-    std::string name;
-    bool is_dir = false;
-    std::uint64_t bytes = 0;
-};
-
 std::string FormatBytesShort(std::uint64_t bytes) {
     char buf[48];
     if (bytes >= (1ULL << 30)) {
@@ -779,29 +773,6 @@ std::string FormatBytesShort(std::uint64_t bytes) {
         std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(bytes));
     }
     return buf;
-}
-
-std::vector<DirEntrySummary> ListDirectoryEntriesSummary(const std::filesystem::path& dir, std::size_t max_entries = 40) {
-    std::vector<DirEntrySummary> out;
-    std::error_code ec;
-    if (dir.empty() || !std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
-        return out;
-    }
-    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-        if (ec || out.size() >= max_entries) break;
-        DirEntrySummary item;
-        item.name = entry.path().filename().string();
-        item.is_dir = entry.is_directory(ec);
-        if (!item.is_dir && entry.is_regular_file(ec)) {
-            item.bytes = entry.file_size(ec);
-        }
-        out.push_back(std::move(item));
-    }
-    std::sort(out.begin(), out.end(), [](const DirEntrySummary& a, const DirEntrySummary& b) {
-        if (a.is_dir != b.is_dir) return a.is_dir;
-        return a.name < b.name;
-    });
-    return out;
 }
 
 bool BackupSavesFolder(
@@ -2142,18 +2113,24 @@ int main(int argc, char** argv) {
         std::string gpu_vram = "";
         bool doc_pass = false;
         bool doc_ready = false;
+        bool doc_queried = false;
         {
             std::lock_guard<std::mutex> lock(doctor_state.mutex);
-            if (doctor_state.ready && doctor_state.report.valid) {
+            doc_queried = doctor_state.queried;
+            if (doctor_state.ready) {
                 doc_ready = true;
-                doc_pass = doctor_state.report.overall_pass;
-                gpu_label = doctor_state.report.adapter_description.empty()
-                                ? "Direct3D 12 GPU"
-                                : doctor_state.report.adapter_description;
-                const double gib = static_cast<double>(doctor_state.report.dedicated_vram_bytes) / (1024.0 * 1024.0 * 1024.0);
-                char vb[48];
-                std::snprintf(vb, sizeof(vb), "%.0f GiB VRAM", gib);
-                gpu_vram = vb;
+                if (doctor_state.report.valid) {
+                    doc_pass = doctor_state.report.overall_pass;
+                    gpu_label = doctor_state.report.adapter_description.empty()
+                                    ? "Direct3D 12 GPU"
+                                    : doctor_state.report.adapter_description;
+                    const double gib = static_cast<double>(doctor_state.report.dedicated_vram_bytes) / (1024.0 * 1024.0 * 1024.0);
+                    char vb[48];
+                    std::snprintf(vb, sizeof(vb), "%.0f GiB VRAM", gib);
+                    gpu_vram = vb;
+                } else {
+                    doc_pass = doctor_state.error.empty();
+                }
             }
         }
 
@@ -4059,28 +4036,49 @@ int main(int argc, char** argv) {
                 ImGui::EndDisabled();
                 ImGui::EndGroup();
             } else if (active_tab == TopTab::kSaves) {
+                const std::filesystem::path saves_root_base = is_compat
+                    ? lilith::ResolveCompatSavesDir(profile_dir / "data")
+                    : (cfg.save_root.empty() ? (profile_dir / "saves") : std::filesystem::path(cfg.save_root));
+                const std::filesystem::path backups_dir = profile_dir / "save-backups";
+                const lilith::SaveOverview ov = lilith::ScanCompatSaveOverview(saves_root_base);
+                const auto backups = lilith::ListSaveBackups(backups_dir);
+
                 ImGui::PushFont(fonts.page);
                 ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Saves"));
                 ImGui::PopFont();
-                const std::filesystem::path saves_dir = is_compat
-                    ? (profile_dir / "data")
-                    : (cfg.save_root.empty() ? (profile_dir / "saves") : std::filesystem::path(cfg.save_root));
-                const std::filesystem::path backups_dir = profile_dir / "save-backups";
-                ImGui::PushFont(fonts.small);
-                ImGui::TextColored(Rgba(kColTextMuted), "%s (%s): %s",
-                                   Tr("Isolated save folder"),
-                                   is_compat ? "Blackwall Compatibility" : "Blackwall Core",
-                                   saves_dir.string().c_str());
+                ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+
+                const float sv_head_y = ImGui::GetCursorPosY();
+                char slot_head[96];
+                if (ov.slot_count == 0) std::snprintf(slot_head, sizeof(slot_head), "%s", Tr("No story saves yet."));
+                else if (ov.slot_count == 1) std::snprintf(slot_head, sizeof(slot_head), "%s", Tr("1 save slot"));
+                else std::snprintf(slot_head, sizeof(slot_head), "%d %s", ov.slot_count, Tr("save slots"));
+
+                ImGui::PushFont(fonts.title);
+                ImGui::TextColored(Rgba(kColWhite), "%s", slot_head);
                 ImGui::PopFont();
-                ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
-                if (DrawGhostPillButton("sv_open", Tr("Open Saves Folder"), ImVec2(224.0f * s, 40.0f * s), false, s, fonts.small)) {
-                    OpenDirectoryInExplorer(saves_dir);
+                ImGui::PushFont(fonts.small);
+                if (ov.slot_count > 0 && !ov.latest_time_str.empty()) {
+                    ImGui::TextColored(Rgba(kColTextSub), "%s: %s - %s",
+                                       Tr("Latest save"), ov.latest_time_str.c_str(), ov.latest_slot_name.c_str());
+                }
+                const std::uint64_t pt_mins = total_playtime_s / 60ULL;
+                ImGui::TextColored(Rgba(kColTextMuted), "%s: %lluh %llum",
+                                   Tr("Total playtime"),
+                                   static_cast<unsigned long long>(pt_mins / 60ULL),
+                                   static_cast<unsigned long long>(pt_mins % 60ULL));
+                ImGui::PopFont();
+
+                // Top-right actions (Open folder opens actual <data>/<title-id>/saves + Back up now).
+                ImGui::SetCursorPos(ImVec2(cw - 392.0f * s, sv_head_y + 2.0f * s));
+                if (DrawGhostPillButton("sv_open", Tr("Open folder"), ImVec2(180.0f * s, 40.0f * s), false, s, fonts.small)) {
+                    OpenDirectoryInExplorer(saves_root_base);
                 }
                 ImGui::SameLine(0.0f, 10.0f * s);
-                if (DrawGhostPillButton("sv_bkp", Tr("Backup Saves Now"), ImVec2(224.0f * s, 40.0f * s), true, s, fonts.small)) {
+                if (DrawGhostPillButton("sv_bkp", Tr("Back up now"), ImVec2(202.0f * s, 40.0f * s), true, s, fonts.small)) {
                     std::filesystem::path out_bkp;
                     std::string berr;
-                    if (BackupSavesFolder(saves_dir, backups_dir, out_bkp, berr)) {
+                    if (BackupSavesFolder(saves_root_base, backups_dir, out_bkp, berr)) {
                         saves_status_text = std::string(Tr("Backup created")) + ": " + out_bkp.filename().string();
                         saves_status_col = kColOk;
                         log_buffer.Push(lilith::LogSignal::kPass, "saves", saves_status_text);
@@ -4091,127 +4089,135 @@ int main(int argc, char** argv) {
                         show_toast(Tr("Backup skipped"), kColWarn);
                     }
                 }
-                ImGui::SameLine(0.0f, 10.0f * s);
-                if (DrawGhostPillButton("sv_imp", Tr("Import Saves & Profiles..."), ImVec2(292.0f * s, 40.0f * s), false, s, fonts.small)) {
-                    SDL_ShowOpenFolderDialog(OnFolderDialogResult, &import_dialog, window, nullptr, false);
-                }
+
                 if (!saves_status_text.empty()) {
-                    ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                    ImGui::SetCursorPosY(sv_head_y + 82.0f * s);
                     ImGui::PushFont(fonts.small);
                     ImGui::TextColored(Rgba(saves_status_col), "%s", saves_status_text.c_str());
                     ImGui::PopFont();
-                }
-                ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
-                const float sv_gap = 18.0f * s;
-                const float sv_lw = (cw - sv_gap) * 0.50f;
-                const float sv_rw = cw - sv_gap - sv_lw;
-                const float sv_h = ch - 196.0f * s;
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x09090DFFU, 0.94f));
-                ImGui::BeginChild("SavesList", ImVec2(sv_lw, sv_h), ImGuiChildFlags_Borders);
-                ImGui::SetCursorPos(ImVec2(16.0f * s, 12.0f * s));
-                ImGui::PushFont(fonts.body_bold);
-                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Current Save Files"));
-                ImGui::PopFont();
-                ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
-                const auto items = ListDirectoryEntriesSummary(saves_dir, 60);
-                if (items.empty()) {
-                    ImGui::SetCursorPos(ImVec2(18.0f * s, 46.0f * s));
-                    ImGui::PushFont(fonts.body);
-                    ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("No save files found in this profile folder yet."));
-                    ImGui::PopFont();
+                    ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
                 } else {
-                    for (const auto& it : items) {
-                        ImGui::PushID(it.name.c_str());
-                        ImGui::SetCursorPosX(16.0f * s);
-                        ImGui::PushFont(fonts.mono);
-                        ImGui::TextColored(Rgba(it.is_dir ? kColInfo : kColWhite), "%s %s",
-                                           it.is_dir ? "[DIR]" : "[FILE]", it.name.c_str());
-                        ImGui::PopFont();
-                        if (!it.is_dir) {
-                            ImGui::SameLine(sv_lw - 202.0f * s);
-                            ImGui::PushFont(fonts.small);
-                            ImGui::TextColored(Rgba(kColTextMuted), "%s", FormatBytesShort(it.bytes).c_str());
-                            ImGui::PopFont();
-                        }
-                        ImGui::SameLine(sv_lw - 104.0f * s);
-                        if (ImGui::SmallButton(Tr("Delete"))) {
-                            pending_delete_save_name = it.name;
-                            ImGui::OpenPopup("delete_save_confirm");
-                        }
-                        ImGui::PopID();
-                    }
+                    ImGui::SetCursorPosY(sv_head_y + 92.0f * s);
                 }
-                if (ImGui::BeginPopupModal("delete_save_confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-                    ImGui::PushFont(fonts.body);
-                    ImGui::Text("%s: %s", Tr("Delete save"), pending_delete_save_name.c_str());
-                    ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("A safety backup of current saves will be created first."));
-                    ImGui::PopFont();
-                    ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
-                    if (ImGui::Button(Tr("Delete"), ImVec2(120.0f * s, 34.0f * s))) {
-                        std::filesystem::path safety;
-                        std::string berr;
-                        BackupSavesFolder(saves_dir, backups_dir, safety, berr);
-                        std::error_code rec;
-                        const auto target = saves_dir / pending_delete_save_name;
-                        const bool is_d = std::filesystem::is_directory(target, rec);
-                        if (is_d) std::filesystem::remove_all(target, rec);
-                        else std::filesystem::remove(target, rec);
-                        if (!rec) {
-                            saves_status_text = std::string(Tr("Deleted")) + ": " + pending_delete_save_name;
-                            saves_status_col = kColOk;
-                            show_toast(Tr("Save deleted"), kColOk);
-                        } else {
-                            saves_status_text = rec.message();
-                            saves_status_col = kColFail;
-                            show_toast(Tr("Delete failed"), kColFail);
-                        }
-                        pending_delete_save_name.clear();
-                        ImGui::CloseCurrentPopup();
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::Button(Tr("Cancel"), ImVec2(100.0f * s, 34.0f * s))) {
-                        pending_delete_save_name.clear();
-                        ImGui::CloseCurrentPopup();
-                    }
-                    ImGui::EndPopup();
-                }
-                ImGui::EndChild();
-                ImGui::SameLine(0.0f, sv_gap);
-                ImGui::BeginChild("BackupsList", ImVec2(sv_rw, sv_h), ImGuiChildFlags_Borders);
-                ImGui::SetCursorPos(ImVec2(16.0f * s, 12.0f * s));
+                const float sv_gap = 28.0f * s;
+                const float sv_rw = 348.0f * s;
+                const float sv_lw = cw - sv_gap - sv_rw;
+                const float sv_h = (std::max)(260.0f * s, ch - ImGui::GetCursorPosY() - 8.0f * s);
+
+                // Left column: Backups (matching clean hairline list) + Current save slots.
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+                ImGui::BeginChild("SavesMainCol", ImVec2(sv_lw, sv_h), ImGuiChildFlags_None);
                 ImGui::PushFont(fonts.body_bold);
                 ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Backups"));
                 ImGui::PopFont();
                 ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
-                const auto backups = lilith::ListSaveBackups(backups_dir);
+                DrawHairlineDivider(sv_lw, s);
+
                 if (backups.empty()) {
-                    ImGui::SetCursorPos(ImVec2(18.0f * s, 46.0f * s));
-                    ImGui::PushFont(fonts.body);
+                    ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                    ImGui::PushFont(fonts.small);
                     ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("No backups created yet."));
                     ImGui::PopFont();
+                    ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                    DrawHairlineDivider(sv_lw, s);
                 } else {
                     for (const auto& b : backups) {
                         ImGui::PushID(b.id.c_str());
-                        ImGui::SetCursorPosX(16.0f * s);
-                        ImGui::PushFont(fonts.mono);
-                        ImGui::TextColored(Rgba(kColWhite), "%s", b.id.c_str());
+                        const float ry = ImGui::GetCursorPosY();
+                        ImGui::PushFont(fonts.body_bold);
+                        ImGui::TextColored(Rgba(kColWhite), "%s", Tr(b.reason.c_str()));
                         ImGui::PopFont();
-                        ImGui::SameLine(sv_rw - 294.0f * s);
                         ImGui::PushFont(fonts.small);
-                        ImGui::TextColored(Rgba(kColTextMuted), "%zu / %s", b.file_count, FormatBytesShort(b.bytes).c_str());
+                        char meta[128];
+                        std::snprintf(meta, sizeof(meta), "%s  -  %d %s",
+                                      b.created_str.c_str(), b.slot_count,
+                                      b.slot_count == 1 ? Tr("slot") : Tr("save slots"));
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s", meta);
                         ImGui::PopFont();
-                        ImGui::SameLine(sv_rw - 196.0f * s);
-                        if (ImGui::SmallButton(Tr("Restore"))) {
+                        const float row_end_y = ImGui::GetCursorPosY() + 8.0f * s;
+
+                        ImGui::SetCursorPos(ImVec2(sv_lw - 328.0f * s, ry + 8.0f * s));
+                        if (DrawGhostPillButton("bkp_rst", Tr("Restore backup"), ImVec2(166.0f * s, 34.0f * s), false, s, fonts.small)) {
                             pending_restore_backup_id = b.id;
                             ImGui::OpenPopup("restore_backup_confirm");
                         }
-                        ImGui::SameLine(sv_rw - 104.0f * s);
-                        if (ImGui::SmallButton(Tr("Delete"))) {
+                        ImGui::SameLine(0.0f, 8.0f * s);
+                        if (DrawGhostPillButton("bkp_opn", Tr("Open"), ImVec2(72.0f * s, 34.0f * s), false, s, fonts.small)) {
+                            OpenDirectoryInExplorer(b.path);
+                        }
+                        ImGui::SameLine(0.0f, 8.0f * s);
+                        if (DrawGhostPillButton("bkp_del", Tr("Delete"), ImVec2(74.0f * s, 34.0f * s), false, s, fonts.small)) {
                             pending_delete_backup_id = b.id;
                             ImGui::OpenPopup("delete_backup_confirm");
                         }
+                        ImGui::SetCursorPosY(row_end_y);
+                        DrawHairlineDivider(sv_lw, s);
                         ImGui::PopID();
                     }
+                }
+
+                ImGui::Dummy(ImVec2(0.0f, 18.0f * s));
+                ImGui::PushFont(fonts.body_bold);
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Current Save Files"));
+                ImGui::PopFont();
+                ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
+                DrawHairlineDivider(sv_lw, s);
+                if (ov.slots.empty()) {
+                    ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                    ImGui::PushFont(fonts.small);
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("No save files found in this profile folder yet."));
+                    ImGui::PopFont();
+                } else {
+                    for (const auto& sl : ov.slots) {
+                        ImGui::PushID(sl.folder_name.c_str());
+                        const float ry = ImGui::GetCursorPosY();
+                        ImGui::PushFont(fonts.body_bold);
+                        ImGui::TextColored(Rgba(sl.is_story_slot ? kColWhite : kColInfo), "%s", sl.display_name.c_str());
+                        ImGui::PopFont();
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s  -  %s",
+                                           sl.time_str.c_str(), FormatBytesShort(sl.bytes).c_str());
+                        ImGui::PopFont();
+                        const float row_end_y = ImGui::GetCursorPosY() + 8.0f * s;
+                        ImGui::SetCursorPos(ImVec2(sv_lw - 102.0f * s, ry + 8.0f * s));
+                        if (DrawGhostPillButton("sl_del", Tr("Delete"), ImVec2(96.0f * s, 34.0f * s), false, s, fonts.small)) {
+                            pending_delete_save_name = sl.full_path.string();
+                            ImGui::OpenPopup("delete_save_confirm");
+                        }
+                        ImGui::SetCursorPosY(row_end_y);
+                        DrawHairlineDivider(sv_lw, s);
+                        ImGui::PopID();
+                    }
+                }
+
+                if (ImGui::BeginPopupModal("restore_backup_confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                    ImGui::PushFont(fonts.body);
+                    ImGui::Text("%s: %s", Tr("Restore backup"), pending_restore_backup_id.c_str());
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("A safety backup of current saves will be created first."));
+                    ImGui::PopFont();
+                    ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+                    if (ImGui::Button(Tr("Restore"), ImVec2(120.0f * s, 34.0f * s))) {
+                        std::filesystem::path safety;
+                        std::string rerr;
+                        if (lilith::RestoreSaveBackup(backups_dir / pending_restore_backup_id, saves_root_base, backups_dir, safety, rerr)) {
+                            saves_status_text = std::string(Tr("Restored")) + ": " + pending_restore_backup_id +
+                                                " (" + Tr("safety backup") + ": " + safety.filename().string() + ")";
+                            saves_status_col = kColOk;
+                            show_toast(Tr("Backup restored"), kColOk);
+                        } else {
+                            saves_status_text = rerr;
+                            saves_status_col = kColFail;
+                            show_toast(Tr("Restore failed"), kColFail);
+                        }
+                        pending_restore_backup_id.clear();
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button(Tr("Cancel"), ImVec2(100.0f * s, 34.0f * s))) {
+                        pending_restore_backup_id.clear();
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::EndPopup();
                 }
                 if (ImGui::BeginPopupModal("delete_backup_confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
                     ImGui::PushFont(fonts.body);
@@ -4241,35 +4247,73 @@ int main(int argc, char** argv) {
                     }
                     ImGui::EndPopup();
                 }
-                if (ImGui::BeginPopupModal("restore_backup_confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                if (ImGui::BeginPopupModal("delete_save_confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                    const std::filesystem::path del_p(pending_delete_save_name);
                     ImGui::PushFont(fonts.body);
-                    ImGui::Text("%s: %s", Tr("Restore backup"), pending_restore_backup_id.c_str());
+                    ImGui::Text("%s: %s", Tr("Delete save"), del_p.filename().string().c_str());
                     ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("A safety backup of current saves will be created first."));
                     ImGui::PopFont();
                     ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
-                    if (ImGui::Button(Tr("Restore"), ImVec2(120.0f * s, 34.0f * s))) {
+                    if (ImGui::Button(Tr("Delete"), ImVec2(120.0f * s, 34.0f * s))) {
                         std::filesystem::path safety;
-                        std::string rerr;
-                        if (lilith::RestoreSaveBackup(backups_dir / pending_restore_backup_id, saves_dir, backups_dir, safety, rerr)) {
-                            saves_status_text = std::string(Tr("Restored")) + ": " + pending_restore_backup_id +
-                                                " (" + Tr("safety backup") + ": " + safety.filename().string() + ")";
-                            saves_status_col = kColOk;
-                            show_toast(Tr("Backup restored"), kColOk);
-                        } else {
-                            saves_status_text = rerr;
-                            saves_status_col = kColFail;
-                            show_toast(Tr("Restore failed"), kColFail);
+                        std::string berr;
+                        BackupSavesFolder(saves_root_base, backups_dir, safety, berr);
+                        if (!safety.empty()) {
+                            std::error_code rec;
+                            const std::filesystem::path new_safety = backups_dir / ("before-delete-" + lilith::CurrentUtcTimestampCompact());
+                            std::filesystem::rename(safety, new_safety, rec);
                         }
-                        pending_restore_backup_id.clear();
+                        std::error_code rec;
+                        const bool is_d = std::filesystem::is_directory(del_p, rec);
+                        if (is_d) std::filesystem::remove_all(del_p, rec);
+                        else std::filesystem::remove(del_p, rec);
+                        if (!rec) {
+                            saves_status_text = std::string(Tr("Deleted")) + ": " + del_p.filename().string();
+                            saves_status_col = kColOk;
+                            show_toast(Tr("Save deleted"), kColOk);
+                        } else {
+                            saves_status_text = rec.message();
+                            saves_status_col = kColFail;
+                            show_toast(Tr("Delete failed"), kColFail);
+                        }
+                        pending_delete_save_name.clear();
                         ImGui::CloseCurrentPopup();
                     }
                     ImGui::SameLine();
                     if (ImGui::Button(Tr("Cancel"), ImVec2(100.0f * s, 34.0f * s))) {
-                        pending_restore_backup_id.clear();
+                        pending_delete_save_name.clear();
                         ImGui::CloseCurrentPopup();
                     }
                     ImGui::EndPopup();
                 }
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
+
+                // Right glass card: "Other save folders" (matches layout in screenshot).
+                ImGui::SameLine(0.0f, sv_gap);
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x13131CFFU, 0.94f));
+                ImGui::BeginChild("OtherSaveFoldersCard", ImVec2(sv_rw, 260.0f * s), ImGuiChildFlags_Borders);
+                ImGui::SetCursorPos(ImVec2(22.0f * s, 20.0f * s));
+                ImGui::BeginGroup();
+                ImGui::PushFont(fonts.title);
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Other save folders"));
+                ImGui::PopFont();
+                ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                ImGui::PushFont(fonts.small);
+                ImGui::PushTextWrapPos(sv_rw - 24.0f * s);
+                ImGui::TextColored(Rgba(kColTextSub), "%s",
+                                   Tr("Missing progress after an update? Import saves or profiles from another launcher folder."));
+                ImGui::PopTextWrapPos();
+                ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                ImGui::PushTextWrapPos(sv_rw - 24.0f * s);
+                ImGui::TextColored(Rgba(kColTextMuted), "%s", saves_root_base.string().c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::PopFont();
+                ImGui::Dummy(ImVec2(0.0f, 16.0f * s));
+                if (DrawGhostPillButton("sv_choose_other", Tr("Choose folder"), ImVec2(198.0f * s, 40.0f * s), false, s, fonts.small)) {
+                    SDL_ShowOpenFolderDialog(OnFolderDialogResult, &import_dialog, window, nullptr, false);
+                }
+                ImGui::EndGroup();
                 ImGui::EndChild();
                 ImGui::PopStyleColor();
             } else if (active_tab == TopTab::kMods) {
@@ -4516,7 +4560,9 @@ int main(int argc, char** argv) {
                         cached_shader_bytes = st.total_bytes;
                     }
                     hrow(Tr("GPU Adapter"), gpu_label + (gpu_vram.empty() ? "" : ("  (" + gpu_vram + ")")), kColTextSub);
-                    hrow(Tr("Host Check"), doc_ready ? (doc_pass ? Tr("PASS") : Tr("WARN")) : Tr("Running..."), doc_pass ? kColOk : kColWarn);
+                    hrow(Tr("Host Check"),
+                         !doc_queried ? Tr("Not checked") : (doc_ready ? (doc_pass ? Tr("PASS") : Tr("WARN")) : Tr("Running...")),
+                         !doc_queried ? kColTextMuted : (doc_ready ? (doc_pass ? kColOk : kColWarn) : kColWarn));
                     hrow(Tr("Game folder"), pkg_ok ? cfg.package_dir : Tr("Not selected"), pkg_ok ? kColOk : kColWarn);
                     hrow(Tr("Runner Binary"), runner_ok ? cfg.runner_path : Tr("MISSING"), runner_ok ? kColOk : kColFail);
                     hrow(Tr("Profile Isolation"), profile_dir.filename().string(), kColInfo);
