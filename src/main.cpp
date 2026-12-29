@@ -172,25 +172,100 @@ void ApplyBlackwallStyle(ImGuiStyle& style, float scale) {
     style.ScaleAllSizes(lilith::ClampDpiScale(scale));
 }
 
-ImFont* LoadFont(ImGuiIO& io, const char* const* list, std::size_t n, float px) {
+ImFont* LoadFont(ImGuiIO& io, const char* const* list, std::size_t n, float px,
+                  const ImWchar* ranges = nullptr, const char* const* cjk_fallback = nullptr,
+                  std::size_t cjk_n = 0, const ImWchar* cjk_ranges = nullptr) {
     std::error_code ec;
+    ImFont* loaded = nullptr;
     for (std::size_t i = 0; i < n; ++i) {
         if (std::filesystem::exists(list[i], ec) && !ec) {
             ImFontConfig fc;
             fc.SizePixels = px;
             fc.OversampleH = 2;
             fc.OversampleV = 2;
-            if (ImFont* f = io.Fonts->AddFontFromFileTTF(list[i], px, &fc)) {
-                return f;
+            if (ImFont* f = io.Fonts->AddFontFromFileTTF(list[i], px, &fc, ranges)) {
+                loaded = f;
+                break;
             }
         }
     }
-    return nullptr;
+    if (loaded != nullptr && cjk_fallback != nullptr && cjk_ranges != nullptr) {
+        for (std::size_t i = 0; i < cjk_n; ++i) {
+            if (std::filesystem::exists(cjk_fallback[i], ec) && !ec) {
+                ImFontConfig mc;
+                mc.MergeMode = true;
+                mc.SizePixels = px;
+                mc.OversampleH = 1;
+                mc.OversampleV = 1;
+                if (io.Fonts->AddFontFromFileTTF(cjk_fallback[i], px, &mc, cjk_ranges) != nullptr) {
+                    break;
+                }
+            }
+        }
+    }
+    return loaded;
 }
 
 FontSet RebuildFonts(ImGuiIO& io, SDL_Renderer* renderer, float layout_scale, float density, bool recreate) {
     io.Fonts->Clear();
     const float rs = lilith::ClampDpiScale(layout_scale * density);
+    const std::string& lang = lilith::i18n::GetActiveLanguage();
+
+    static ImVector<ImWchar> s_base_ranges;
+    s_base_ranges.clear();
+    ImFontGlyphRangesBuilder builder;
+    static const ImWchar kLatinExtRanges[] = {
+        0x0020, 0x024F,  // Basic Latin, Latin-1 Supplement, Latin Extended-A/B (pl, tr, etc.)
+        0x1E00, 0x1EFF,  // Latin Extended Additional (vi)
+        0x2000, 0x206F,  // General Punctuation
+        0x2190, 0x2193,  // Arrows
+        0,
+    };
+    builder.AddRanges(kLatinExtRanges);
+    if (lang == "ru") {
+        builder.AddRanges(io.Fonts->GetGlyphRangesCyrillic());
+    } else if (lang == "vi") {
+        builder.AddRanges(io.Fonts->GetGlyphRangesVietnamese());
+    } else if (lang == "ar") {
+        static const ImWchar kArabicRanges[] = {
+            0x0600, 0x06FF,
+            0x0750, 0x077F,
+            0xFB50, 0xFDFF,
+            0xFE70, 0xFEFF,
+            0,
+        };
+        builder.AddRanges(kArabicRanges);
+    }
+    builder.BuildRanges(&s_base_ranges);
+
+    const ImWchar* cjk_ranges = nullptr;
+#if defined(_WIN32)
+    const char* cjk_ja[] = {"C:\\Windows\\Fonts\\YuGothR.ttc", "C:\\Windows\\Fonts\\msgothic.ttc"};
+    const char* cjk_ko[] = {"C:\\Windows\\Fonts\\malgun.ttf"};
+    const char* cjk_sc[] = {"C:\\Windows\\Fonts\\msyh.ttc"};
+    const char* cjk_tc[] = {"C:\\Windows\\Fonts\\msjh.ttc", "C:\\Windows\\Fonts\\msyh.ttc"};
+#else
+    const char* cjk_ja[] = {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"};
+    const char* cjk_ko[] = {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"};
+    const char* cjk_sc[] = {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"};
+    const char* cjk_tc[] = {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"};
+#endif
+    const char* const* cjk_fonts = nullptr;
+    std::size_t cjk_count = 0;
+    if (lang == "ja") {
+        cjk_fonts = cjk_ja; cjk_count = std::size(cjk_ja);
+        cjk_ranges = io.Fonts->GetGlyphRangesJapanese();
+    } else if (lang == "ko") {
+        cjk_fonts = cjk_ko; cjk_count = std::size(cjk_ko);
+        cjk_ranges = io.Fonts->GetGlyphRangesKorean();
+    } else if (lang == "zh-CN") {
+        cjk_fonts = cjk_sc; cjk_count = std::size(cjk_sc);
+        cjk_ranges = io.Fonts->GetGlyphRangesChineseSimplifiedCommon();
+    } else if (lang == "zh-TW") {
+        cjk_fonts = cjk_tc; cjk_count = std::size(cjk_tc);
+        cjk_ranges = io.Fonts->GetGlyphRangesChineseFull();
+    }
+
 #if defined(_WIN32)
     const char* reg[] = {"C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf"};
     const char* semi[] = {"C:\\Windows\\Fonts\\seguisb.ttf", "C:\\Windows\\Fonts\\segoeuib.ttf", "C:\\Windows\\Fonts\\arialbd.ttf"};
@@ -204,23 +279,23 @@ FontSet RebuildFonts(ImGuiIO& io, SDL_Renderer* renderer, float layout_scale, fl
 #endif
 
     FontSet f;
-    f.body = LoadFont(io, reg, std::size(reg), std::round(20.0f * rs));
+    f.body = LoadFont(io, reg, std::size(reg), std::round(20.0f * rs), s_base_ranges.Data, cjk_fonts, cjk_count, cjk_ranges);
     if (f.body == nullptr) {
         ImFontConfig fc;
         fc.SizePixels = std::round(20.0f * rs);
         f.body = io.Fonts->AddFontDefault(&fc);
     }
-    f.body_bold = LoadFont(io, semi, std::size(semi), std::round(20.0f * rs));
+    f.body_bold = LoadFont(io, semi, std::size(semi), std::round(20.0f * rs), s_base_ranges.Data, cjk_fonts, cjk_count, cjk_ranges);
     if (f.body_bold == nullptr) f.body_bold = f.body;
-    f.small = LoadFont(io, reg, std::size(reg), std::round(16.5f * rs));
+    f.small = LoadFont(io, reg, std::size(reg), std::round(16.5f * rs), s_base_ranges.Data, cjk_fonts, cjk_count, cjk_ranges);
     if (f.small == nullptr) f.small = f.body;
-    f.title = LoadFont(io, bold, std::size(bold), std::round(24.0f * rs));
+    f.title = LoadFont(io, bold, std::size(bold), std::round(24.0f * rs), s_base_ranges.Data, cjk_fonts, cjk_count, cjk_ranges);
     if (f.title == nullptr) f.title = f.body_bold;
-    f.page = LoadFont(io, bold, std::size(bold), std::round(40.0f * rs));
+    f.page = LoadFont(io, bold, std::size(bold), std::round(40.0f * rs), s_base_ranges.Data, cjk_fonts, cjk_count, cjk_ranges);
     if (f.page == nullptr) f.page = f.title;
-    f.hero = LoadFont(io, bold, std::size(bold), std::round(52.0f * rs));
+    f.hero = LoadFont(io, bold, std::size(bold), std::round(52.0f * rs), s_base_ranges.Data, cjk_fonts, cjk_count, cjk_ranges);
     if (f.hero == nullptr) f.hero = f.page;
-    f.mono = LoadFont(io, mono, std::size(mono), std::round(16.5f * rs));
+    f.mono = LoadFont(io, mono, std::size(mono), std::round(16.5f * rs), s_base_ranges.Data, cjk_fonts, cjk_count, cjk_ranges);
     if (f.mono == nullptr) f.mono = f.body;
 
     io.Fonts->Build();
@@ -3295,6 +3370,7 @@ int main(int argc, char** argv) {
                                       loc_names.data(), static_cast<int>(loc_names.size()), edit_lang_ui_idx, 270.0f, "None", "None")) {
                             const char* code = kLocales[std::clamp(edit_lang_ui_idx, 0, static_cast<int>(kLocales.size()) - 1)].code;
                             lilith::i18n::SetLanguage(code);
+                            fonts = RebuildFonts(io, renderer, layout_scale, pixel_density, true);
                             lilith::LauncherConfig cand = cfg;
                             cand.launcher_language = code;
                             save_candidate(std::move(cand), "Language updated");
