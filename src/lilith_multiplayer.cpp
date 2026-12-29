@@ -610,6 +610,7 @@ bool WriteFileAtomic(
     return true;
 }
 
+#if defined(_WIN32)
 struct ModLookup {
     std::filesystem::path folder;
     std::filesystem::path path;
@@ -652,7 +653,6 @@ std::optional<ModLookup> FindModFile(
     return std::nullopt;
 }
 
-#if defined(_WIN32)
 bool WinHttpHttpsGet(
     const wchar_t* host,
     const wchar_t* path,
