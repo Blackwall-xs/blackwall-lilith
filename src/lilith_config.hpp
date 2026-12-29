@@ -140,6 +140,7 @@ struct LauncherConfig {
     // Compatibility engine: Memory, Performance, Audio, Controller & Mods
     std::string compat_async_compute = "auto";
     bool compat_large_pages = false;
+    std::string compat_gpu_upload = "auto"; // auto, off (ReBAR / GPU upload heaps)
     int compat_subrender_workers = 0;    // 0 = auto, else 5..8
     std::string compat_lazy_pipelines = "auto";
     std::string compat_prepare_mode = "full"; // full, balanced, fast

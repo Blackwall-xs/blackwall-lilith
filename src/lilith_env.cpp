@@ -136,6 +136,7 @@ bool IsManagedCompatSwitch(std::string_view key) {
         "BWCOMPAT_ALLOW_TAA_OFF",
         "BWCOMPAT_ASYNC_COMPUTE",
         "BWCOMPAT_LARGE_PAGES",
+        "BWCOMPAT_PC_RENDER_GPU_UPLOAD",
         "BWCOMPAT_SUBRENDER_WORKERS",
         "BWCOMPAT_LAZY_PIPELINES",
         "BWCOMPAT_D3D12_DRED",
@@ -442,6 +443,10 @@ EnvBuildResult BuildChildEnvironment(
         }
         if (!cfg.compat_mods_dir.empty()) {
             result.env.emplace_back("BWCOMPAT_MODS_DIR", cfg.compat_mods_dir);
+        } else if (!cfg.data_root.empty()) {
+            // Keep bwcompat pointed at the same profile mods folder the Mods
+            // tab manages, so user-installed mods load without extra setup.
+            result.env.emplace_back("BWCOMPAT_MODS_DIR", (profile_dir / "mods").string());
         }
         emit_bool("BWCOMPAT_NO_MODS", cfg.compat_no_mods);
         if (!cfg.compat_fsr_path.empty()) {
@@ -499,6 +504,9 @@ EnvBuildResult BuildChildEnvironment(
         emit_tri_01("BWCOMPAT_ALLOW_TAA_OFF", cfg.compat_allow_taa_off);
         emit_if_not("BWCOMPAT_ASYNC_COMPUTE", cfg.compat_async_compute, "auto");
         emit_bool("BWCOMPAT_LARGE_PAGES", cfg.compat_large_pages);
+        if (cfg.compat_gpu_upload == "off") {
+            result.env.emplace_back("BWCOMPAT_PC_RENDER_GPU_UPLOAD", "0");
+        }
         if (cfg.compat_subrender_workers >= 5) {
             result.env.emplace_back("BWCOMPAT_SUBRENDER_WORKERS", std::to_string(cfg.compat_subrender_workers));
         }

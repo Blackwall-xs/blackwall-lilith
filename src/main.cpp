@@ -330,6 +330,55 @@ void EnableDarkTitleBar(SDL_Window* window) {
 #endif
 }
 
+// SDL cannot maximize a borderless window on Windows, so use the native
+// handle for the custom title-bar window and keep SDL as a fallback.
+HWND LilithNativeWindow(SDL_Window* window) {
+#if defined(_WIN32)
+    if (window == nullptr) return nullptr;
+    return static_cast<HWND>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+#else
+    (void)window;
+    return nullptr;
+#endif
+}
+
+void MaximizeLilithWindow(SDL_Window* window) {
+#if defined(_WIN32)
+    if (HWND hwnd = LilithNativeWindow(window)) {
+        // SDL creates the borderless custom-chrome window as WS_POPUP, which
+        // Windows will not maximize. Give it the sizing/maximize style bits
+        // without changing the drawn borderless look, then maximize natively.
+        const LONG_PTR style = GetWindowLongPtr(hwnd, GWL_STYLE);
+        SetWindowLongPtr(hwnd, GWL_STYLE, style | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX);
+        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+        ShowWindow(hwnd, SW_MAXIMIZE);
+        return;
+    }
+#endif
+    SDL_MaximizeWindow(window);
+}
+
+void RestoreLilithWindow(SDL_Window* window) {
+#if defined(_WIN32)
+    if (HWND hwnd = LilithNativeWindow(window)) {
+        ShowWindow(hwnd, SW_RESTORE);
+        return;
+    }
+#endif
+    SDL_RestoreWindow(window);
+}
+
+bool IsLilithMaximized(SDL_Window* window) {
+#if defined(_WIN32)
+    if (HWND hwnd = LilithNativeWindow(window)) {
+        return IsZoomed(hwnd) != FALSE;
+    }
+#endif
+    return (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) != 0;
+}
+
 struct HitRect {
     float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
     bool Contains(float x, float y) const { return x >= x0 && x <= x1 && y >= y0 && y <= y1; }
@@ -1038,7 +1087,7 @@ int main(int argc, char** argv) {
         window,
         static_cast<int>(std::lround(static_cast<float>(kMinBaseWidth) * layout_scale)),
         static_cast<int>(std::lround(static_cast<float>(kMinBaseHeight) * layout_scale)));
-    SDL_MaximizeWindow(window);
+    MaximizeLilithWindow(window);
 
     SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
     if (renderer == nullptr) {
@@ -1151,6 +1200,9 @@ int main(int argc, char** argv) {
     FolderDialogState shader_replace_dialog;
     std::string import_status_text;
     std::uint32_t import_status_col = kColOk;
+    std::string pending_import_path;
+    bool show_import_options = false;
+    lilith::ImportOptions import_options;
     std::string saves_status_text;
     std::uint32_t saves_status_col = kColOk;
     std::string mods_status_text;
@@ -1411,6 +1463,8 @@ int main(int argc, char** argv) {
     static const char* const kPrepModeLabels[] = {"Full", "Balanced", "Fast"};
     static const char* const kDredVals[] = {"off", "1", "hw"};
     static const char* const kDredLabels[] = {"Off", "Standard", "Hardware"};
+    static const char* const kGpuUploadVals[] = {"auto", "off"};
+    static const char* const kGpuUploadLabels[] = {"Auto", "Off"};
     static const char* const kTaaVals[] = {"auto", "0", "1", "2"};
     static const char* const kTaaLabels[] = {"Auto", "Off (0)", "On (1)", "High (2)"};
     static const char* const kScaleModeVals[] = {"auto", "1/1", "29/30", "9/10", "4/5", "3/4", "2/3", "1/2"};
@@ -1520,6 +1574,7 @@ int main(int argc, char** argv) {
 
     int edit_async_idx = index_of(kTriVals, 3, cfg.compat_async_compute);
     bool edit_large_pages = cfg.compat_large_pages;
+    int edit_gpu_upload_idx = index_of(kGpuUploadVals, 2, cfg.compat_gpu_upload);
     int edit_subrender = cfg.compat_subrender_workers;
     int edit_lazy_pipe_idx = index_of(kTriVals, 3, cfg.compat_lazy_pipelines);
     int edit_prep_mode_idx = index_of(kPrepModeVals, 3, cfg.compat_prepare_mode);
@@ -1669,6 +1724,7 @@ int main(int argc, char** argv) {
         edit_tree_tess_idx = index_of(kTriVals, 3, cfg.compat_tree_tessellation);
         edit_async_idx = index_of(kTriVals, 3, cfg.compat_async_compute);
         edit_large_pages = cfg.compat_large_pages;
+        edit_gpu_upload_idx = index_of(kGpuUploadVals, 2, cfg.compat_gpu_upload);
         edit_subrender = cfg.compat_subrender_workers;
         edit_lazy_pipe_idx = index_of(kTriVals, 3, cfg.compat_lazy_pipelines);
         edit_prep_mode_idx = index_of(kPrepModeVals, 3, cfg.compat_prepare_mode);
@@ -1739,6 +1795,37 @@ int main(int argc, char** argv) {
         for (const auto& se : errs) log_buffer.Push(lilith::LogSignal::kFail, "config", se);
         show_toast("Save failed", kColFail);
         return false;
+    };
+
+    auto apply_import_from_path = [&](const std::string& source_path) {
+        if (source_path.empty()) return;
+        lilith::LauncherConfig cand = cfg;
+        const auto res = lilith::ImportFromLauncherDirectory(
+            source_path, cand,
+            cand.data_root.empty() ? portable_data_dir : std::filesystem::path(cand.data_root),
+            import_options);
+        if (res.ok) {
+            std::vector<std::string> serr;
+            if (!show_setup_screen && lilith::SaveConfigToFile(config_path, cand, val_opts, serr)) {
+                cfg = std::move(cand);
+            } else {
+                cfg = std::move(cand);
+            }
+            sync_editors_from_cfg();
+            import_status_text = res.message;
+            import_status_col = kColOk;
+            saves_status_text = res.message;
+            saves_status_col = kColOk;
+            log_buffer.Push(lilith::LogSignal::kPass, "import", res.message);
+            show_toast(res.message, kColOk);
+        } else {
+            import_status_text = res.error;
+            import_status_col = kColFail;
+            saves_status_text = res.error;
+            saves_status_col = kColFail;
+            log_buffer.Push(lilith::LogSignal::kWarn, "import", res.error);
+            show_toast("Import failed", kColWarn);
+        }
     };
 
     auto start_update_check = [&]() {
@@ -1839,6 +1926,13 @@ int main(int argc, char** argv) {
     float clear_rgba[4] = {};
     lilith::RgbaToFloat4(kColBg, clear_rgba);
 
+    // The first layout/DPI pass can restore a borderless window after the early
+    // maximize call. Apply it once more just before the first frame so the
+    // launcher always opens maximized.
+    if (!IsLilithMaximized(window)) {
+        MaximizeLilithWindow(window);
+    }
+
     while (running) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
@@ -1899,32 +1993,9 @@ int main(int argc, char** argv) {
                     import_status_col = kColFail;
                     log_buffer.Push(lilith::LogSignal::kWarn, "import", import_dialog.error);
                 } else if (!import_dialog.selected_path.empty()) {
-                    lilith::LauncherConfig cand = cfg;
-                    const auto res = lilith::ImportFromLauncherDirectory(
-                        import_dialog.selected_path, cand,
-                        cand.data_root.empty() ? portable_data_dir : std::filesystem::path(cand.data_root));
-                    if (res.ok) {
-                        std::vector<std::string> serr;
-                        if (!show_setup_screen && lilith::SaveConfigToFile(config_path, cand, val_opts, serr)) {
-                            cfg = std::move(cand);
-                        } else {
-                            cfg = std::move(cand);
-                        }
-                        sync_editors_from_cfg();
-                        import_status_text = res.message;
-                        import_status_col = kColOk;
-                        saves_status_text = res.message;
-                        saves_status_col = kColOk;
-                        log_buffer.Push(lilith::LogSignal::kPass, "import", res.message);
-                        show_toast(res.message, kColOk);
-                    } else {
-                        import_status_text = res.error;
-                        import_status_col = kColFail;
-                        saves_status_text = res.error;
-                        saves_status_col = kColFail;
-                        log_buffer.Push(lilith::LogSignal::kWarn, "import", res.error);
-                        show_toast("Import found no profiles", kColWarn);
-                    }
+                    pending_import_path = import_dialog.selected_path;
+                    import_options = {};
+                    show_import_options = true;
                 }
             }
         }
@@ -2068,7 +2139,7 @@ int main(int argc, char** argv) {
                             }
                         }
                         if (cfg.compat_auto_minimize) {
-                            SDL_RestoreWindow(window);
+                            RestoreLilithWindow(window);
                         }
                         if (cfg.engine == "compatibility" && !cfg.data_root.empty()) {
                             const auto cdata = lilith::EngineProfileDir(cfg.data_root, "compatibility") / "data";
@@ -2207,7 +2278,7 @@ int main(int argc, char** argv) {
         // -----------------------------------------------------------------
         // TOP FLOATING HEADER BAR (brand | capsule nav | engine pill | window controls)
         // -----------------------------------------------------------------
-        const bool is_maximized = (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) != 0;
+        const bool is_maximized = IsLilithMaximized(window);
         const float top_h = 76.0f * s;
         const float edge_x = 32.0f * s;
         const float brand_sz = 38.0f * s;
@@ -2336,8 +2407,8 @@ int main(int argc, char** argv) {
             SDL_MinimizeWindow(window);
         }
         if (DrawWindowControlButton("wb_max", 1, is_maximized, ImVec2(wb_x0 + wb_w, wb_y), ImVec2(wb_w, wb_h), s)) {
-            if (is_maximized) SDL_RestoreWindow(window);
-            else SDL_MaximizeWindow(window);
+            if (is_maximized) RestoreLilithWindow(window);
+            else MaximizeLilithWindow(window);
         }
         if (DrawWindowControlButton("wb_cls", 2, is_maximized, ImVec2(wb_x0 + wb_w * 2.0f, wb_y), ImVec2(wb_w, wb_h), s)) {
             if (!child_runner.IsRunning()) {
@@ -3560,6 +3631,7 @@ int main(int argc, char** argv) {
                         seg_row("s_lazyp", "Lazy pipelines", "Compile pipelines on demand (faster boot, more stutter).", kTriLabels, 3, edit_lazy_pipe_idx, 240.0f, "Low", "None");
                         seg_row("s_async", "Async compute", "Run compute work asynchronously where supported (BWCOMPAT_ASYNC_COMPUTE).", kTriLabels, 3, edit_async_idx, 240.0f, "Moderate", "None");
                         toggle_row("s_lp", "Large pages", "Request OS large pages for guest memory (BWCOMPAT_LARGE_PAGES).", edit_large_pages, "Low", "None");
+                        seg_row("s_gpuup", "ReBAR / GPU upload", "Use GPU upload heaps when Resizable BAR and Above 4G Decoding are enabled (BWCOMPAT_PC_RENDER_GPU_UPLOAD).", kGpuUploadLabels, 2, edit_gpu_upload_idx, 260.0f, "Moderate", "None");
                         seg_row("s_dred", "GPU crash diagnostics", "Record D3D12 DRED breadcrumbs on GPU crash (BWCOMPAT_D3D12_DRED).", kDredLabels, 3, edit_dred_idx, 270.0f, "Low", "None");
                         toggle_row("s_nomod", "Disable all mods", "Boot without loading any mods (BWCOMPAT_NO_MODS).", edit_no_mods, "None", "None");
                         DrawSettingRowHeader(Tr("Texture mip bias (BWCOMPAT_MIP_BIAS)"), Tr("Negative values (-0.5) sharpen textures; empty uses default."), row_w, fonts, s);
@@ -3775,6 +3847,7 @@ int main(int argc, char** argv) {
                             cand.compat_lazy_pipelines = def.compat_lazy_pipelines;
                             cand.compat_async_compute = def.compat_async_compute;
                             cand.compat_large_pages = def.compat_large_pages;
+                            cand.compat_gpu_upload = def.compat_gpu_upload;
                             cand.compat_dred = def.compat_dred;
                             cand.compat_no_mods = def.compat_no_mods;
                             cand.compat_mip_bias = def.compat_mip_bias;
@@ -3897,6 +3970,7 @@ int main(int argc, char** argv) {
                     diff_str("Tree tessellation", cfg.compat_tree_tessellation, def.compat_tree_tessellation);
                     diff_str("Async compute", cfg.compat_async_compute, def.compat_async_compute);
                     diff_bool("Large pages", cfg.compat_large_pages, def.compat_large_pages);
+                    diff_str("ReBAR / GPU upload", cfg.compat_gpu_upload, def.compat_gpu_upload);
                     diff_int("Subrender workers", cfg.compat_subrender_workers, def.compat_subrender_workers);
                     diff_str("Lazy pipelines", cfg.compat_lazy_pipelines, def.compat_lazy_pipelines);
                     diff_str("Prepare mode", cfg.compat_prepare_mode, def.compat_prepare_mode);
@@ -4039,6 +4113,7 @@ int main(int argc, char** argv) {
 
                     cand.compat_async_compute = kTriVals[std::clamp(edit_async_idx, 0, 2)];
                     cand.compat_large_pages = edit_large_pages;
+                    cand.compat_gpu_upload = kGpuUploadVals[std::clamp(edit_gpu_upload_idx, 0, 1)];
                     cand.compat_subrender_workers = std::clamp(edit_subrender, 0, 8);
                     cand.compat_lazy_pipelines = kTriVals[std::clamp(edit_lazy_pipe_idx, 0, 2)];
                     cand.compat_prepare_mode = kPrepModeVals[std::clamp(edit_prep_mode_idx, 0, 2)];
@@ -5266,6 +5341,89 @@ int main(int argc, char** argv) {
                 }
             }
         }
+
+        // Shared checklist modal for importing from another launcher folder.
+        if (show_import_options) {
+            ImGui::OpenPopup("##import_options");
+        }
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(560.0f * s, 342.0f * s), ImGuiCond_Always);
+        if (ImGui::BeginPopupModal("##import_options", nullptr,
+                                   ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+            const ImVec2 win_p = ImGui::GetWindowPos();
+            const ImVec2 win_s = ImGui::GetWindowSize();
+            ImDrawList* modal_dl = ImGui::GetWindowDrawList();
+            const ImVec2 win_end(win_p.x + win_s.x, win_p.y + win_s.y);
+            const float radius = 18.0f * s;
+            modal_dl->AddRectFilled(win_p, win_end, Col(kColSurfaceGlass, 0.99f), radius);
+            modal_dl->AddRect(win_p, win_end, Col(kColWhite, 0.16f), radius, 0, 1.0f * s);
+            modal_dl->AddRectFilled(ImVec2(win_p.x + 28.0f * s, win_p.y),
+                                    ImVec2(win_end.x - 28.0f * s, win_p.y + 2.0f * s), Col(kColCrimson));
+
+            ImGui::SetCursorPos(ImVec2(28.0f * s, 24.0f * s));
+            ImGui::PushFont(fonts.body_bold);
+            ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Import options"));
+            ImGui::PopFont();
+            ImGui::SetCursorPos(ImVec2(28.0f * s, 56.0f * s));
+            ImGui::PushFont(fonts.small);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 500.0f * s);
+            ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Choose what to import from this folder:"));
+            ImGui::PopTextWrapPos();
+            ImGui::PopFont();
+
+            ImGui::SetCursorPos(ImVec2(28.0f * s, 84.0f * s));
+            DrawHairlineDivider(504.0f * s, s);
+
+            ImGui::PushStyleColor(ImGuiCol_CheckMark, Rgba(kColCrimsonHot));
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, Rgba(kColInputBg));
+            ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, Rgba(kColRowHover));
+            ImGui::PushStyleColor(ImGuiCol_FrameBgActive, Rgba(kColCrimsonDeep));
+            ImGui::PushStyleColor(ImGuiCol_Text, Rgba(kColTextSub));
+            const float first_row_y = 112.0f * s;
+            const float row_step = 38.0f * s;
+            ImGui::SetCursorPos(ImVec2(28.0f * s, first_row_y));
+            ImGui::Checkbox(Tr("Settings & graphics"), &import_options.settings);
+            ImGui::SetCursorPos(ImVec2(292.0f * s, first_row_y));
+            ImGui::Checkbox(Tr("Profiles"), &import_options.profiles);
+            ImGui::SetCursorPos(ImVec2(28.0f * s, first_row_y + row_step));
+            ImGui::Checkbox(Tr("Saves & storage"), &import_options.saves);
+            ImGui::SetCursorPos(ImVec2(292.0f * s, first_row_y + row_step));
+            ImGui::Checkbox(Tr("Mods (.dll and .asi)"), &import_options.mods);
+            ImGui::SetCursorPos(ImVec2(28.0f * s, first_row_y + 2.0f * row_step));
+            ImGui::Checkbox(Tr("Shader replacements"), &import_options.shader_replacements);
+            ImGui::PopStyleColor(5);
+
+            const bool any_import_option = import_options.settings || import_options.profiles ||
+                                           import_options.saves || import_options.mods ||
+                                           import_options.shader_replacements;
+            if (!any_import_option) {
+                ImGui::SetCursorPos(ImVec2(28.0f * s, 234.0f * s));
+                ImGui::PushFont(fonts.small);
+                ImGui::TextColored(Rgba(kColWarn), "%s", Tr("Select at least one thing to import."));
+                ImGui::PopFont();
+            }
+
+            ImGui::SetCursorPos(ImVec2(28.0f * s, 258.0f * s));
+            DrawHairlineDivider(504.0f * s, s);
+            ImGui::SetCursorPos(ImVec2(win_s.x - 258.0f * s, 286.0f * s));
+            if (DrawGhostPillButton("imp_cancel", Tr("Cancel"), ImVec2(110.0f * s, 38.0f * s), false, s, fonts.small)) {
+                show_import_options = false;
+                pending_import_path.clear();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine(0.0f, 10.0f * s);
+            if (DrawGhostPillButton("imp_go", Tr("Import"), ImVec2(130.0f * s, 38.0f * s), true, s, fonts.small)) {
+                if (any_import_option) {
+                    const std::string source_path = pending_import_path;
+                    show_import_options = false;
+                    pending_import_path.clear();
+                    ImGui::CloseCurrentPopup();
+                    apply_import_from_path(source_path);
+                }
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleColor();
 
         // Toast pill top-right under nav.
         if (!toast_text.empty() && SDL_GetTicks() < toast_until_ms) {

@@ -11,6 +11,13 @@
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 #include "lilith_compat_ini.hpp"
 #include "lilith_config.hpp"
 #include "lilith_diag.hpp"
@@ -760,6 +767,27 @@ int main() {
         SX_REQUIRE(find_cenv("BWCOMPAT_GAME_DIR") == "C:\\Games\\Title");
         SX_REQUIRE(find_cenv("BWCOMPAT_CACHE_DIR") == (compat_prof / "cache").string());
         SX_REQUIRE(find_cenv("BWCOMPAT_DATA_DIR") == (compat_prof / "data").string());
+        // Even when no extra mods directory is configured, the profile mods folder
+        // is passed to bwcompat so mods installed from the Mods tab load in-game.
+        {
+            lilith::LauncherConfig mod_env_cfg = ccfg;
+            mod_env_cfg.compat_mods_dir.clear();
+            const lilith::EnvBuildResult mod_env = lilith::BuildChildEnvironment(mod_env_cfg, inherited);
+            auto find_mod_env = [&](const std::string& key) -> std::string {
+                for (const auto& kv : mod_env.env) {
+                    if (kv.first == key) return kv.second;
+                }
+                return "__UNSET__";
+            };
+            SX_REQUIRE(find_mod_env("BWCOMPAT_MODS_DIR") == (compat_prof / "mods").string());
+            mod_env_cfg.data_root.clear();
+            const lilith::EnvBuildResult no_data_env = lilith::BuildChildEnvironment(mod_env_cfg, inherited);
+            bool mods_dir_set = false;
+            for (const auto& kv : no_data_env.env) {
+                if (kv.first == "BWCOMPAT_MODS_DIR") mods_dir_set = true;
+            }
+            SX_REQUIRE(!mods_dir_set);
+        }
         // F10-editable settings go through settings.ini, not env vars, so F10 stays unlocked.
         SX_REQUIRE(find_cenv("BWCOMPAT_FRAME_RATE") == "__UNSET__");
         SX_REQUIRE(find_cenv("BWCOMPAT_HDR") == "__UNSET__");
@@ -986,7 +1014,8 @@ int main() {
             SX_REQUIRE(isum.ok);
             SX_REQUIRE(isum.settings_imported >= 8);
             SX_REQUIRE(isum.profiles_imported == 1);
-            SX_REQUIRE(isum.files_copied >= 3);
+            SX_REQUIRE(isum.saves_copied == 1);
+            SX_REQUIRE(isum.files_copied >= 1);
             SX_REQUIRE(icfg.compat_renderer == "native");
             SX_REQUIRE(icfg.compat_upscaler == "dlss");
             SX_REQUIRE(icfg.compat_upscaler_mode == "balanced");
@@ -996,7 +1025,7 @@ int main() {
             SX_REQUIRE(icfg.compat_depth_of_field == "off");
             SX_REQUIRE(icfg.compat_resolution == "3440x1440");
             SX_REQUIRE(icfg.compat_ultrawide);
-            SX_REQUIRE(icfg.pipeline_workers == 6);
+            SX_REQUIRE(icfg.compat_subrender_workers == 6);
             SX_REQUIRE(icfg.compat_ds_haptics == "on");
             SX_REQUIRE(icfg.compat_aniso_16);
             const auto copied_save =
@@ -1006,6 +1035,367 @@ int main() {
             SX_REQUIRE(std::filesystem::exists(copied_save));
             SX_REQUIRE(!std::filesystem::exists(blocked_exe));
         }
+
+        // Other-launcher folder import: section-aware INI, camelCase JSON, sibling
+        // -data discovery, saves, mods, shader replacements, bindings, and profile
+        // snapshots.
+        {
+            TempDirGuard vb("import_other");
+            const auto root = vb.path / "OtherLauncher";
+            const auto root_data = vb.path / "OtherLauncher-data";
+            const auto title = root_data / "data" / "7952987A";
+            const auto pkg = vb.path / "package";
+            TempDirGuard vdst("import_other_dst");
+
+            WriteTextFile(pkg / "appxmanifest.xml",
+                          "<Package><Applications><Application Id=\"T\" Executable=\"title_main.exe\" /></Applications></Package>\n");
+            WriteTextFile(pkg / "MicrosoftGame.Config", "<Game />\n");
+            WriteTextFile(pkg / "title_main.exe", "MZ");
+            WriteTextFile(root / "other-launcher.exe", "MZ");
+
+            WriteTextFile(title / "settings.ini",
+                          "[picture]\n"
+                          "upscaler = fsr\n"
+                          "upscaler_mode = quality\n"
+                          "frame_generation = 2x\n"
+                          "hdr_peak_nits = 1500\n"
+                          "[untested]\n"
+                          "treeTessellationEnabled = true\n"
+                          "directional_shadow_quality = medium\n"
+                          "myUnknownSwitch = 7\n");
+            WriteTextFile(title / "menu_style.ini",
+                          "overlay_theme = dusk\n"
+                          "panel_scale = 125%\n");
+            WriteTextFile(title / "overlay.ini", "show_fps = true\n");
+            WriteTextFile(title / "save0.sav", "LOOSE_SAVE");
+            WriteTextFile(title / "saves" / "slot1.sav", "SLOT_ONE");
+            WriteTextFile(title / "storage" / "profile.bin", "STORAGE");
+            WriteTextFile(title / "saves" / "cache" / "junk.bin", "NO_CACHE");
+            WriteTextFile(title / "saves" / "saves-backup-1" / "old.sav", "NO_BACKUP");
+            WriteTextFile(title / "saves" / "bad.exe", "NO_EXE");
+            WriteTextFile(root_data / "bindings.ini", "move_forward = W\n");
+
+            WriteTextFile(root / "mods" / "Kerosene.asi", "ASI");
+            WriteTextFile(root / "mods" / "ViceHook.dll", "DLL");
+            WriteTextFile(root / "mods" / "Kerosene" / "extra.dat", "DATA");
+            WriteTextFile(root / "mods" / "cache" / "junk.bin", "NO_CACHE");
+            WriteTextFile(root / "mods" / "all-off.txt", "NO_MARKER");
+            WriteTextFile(root / "mods" / "mods.ini", "NO_INI");
+            WriteTextFile(root / "mods" / "bad.exe", "NO_EXE");
+            WriteTextFile(root / "mods" / "bbc_mods.dll", "NO_ROOT_DLL");
+            WriteTextFile(root / "mods" / "xinput1_4.dll", "NO_ROOT_DLL");
+
+            WriteTextFile(root / "shader-replace" / "abc.dxil", "DXIL");
+            WriteTextFile(root / "shader-replace" / "abc.views", "VIEWS");
+            WriteTextFile(root / "shader-replace" / "note.txt", "NO_TEXT");
+            WriteTextFile(root / "shader-replace" / "nvidia-od" / "other.dxil", "NO_SUBDIR");
+            WriteTextFile(root / "profiles" / "AltProfile.json",
+                          R"({"upscaler":"xess","upscalerMode":"performance"})");
+
+            const std::string root_cfg =
+                "{\n"
+                "  \"paths\": {\n"
+                "    \"gameDir\": \"" + pkg.generic_string() + "\",\n"
+                "    \"larpExe\": \"" + (root / "other-launcher.exe").generic_string() + "\",\n"
+                "    \"dataDir\": \"" + (root_data / "data").generic_string() + "\",\n"
+                "    \"cacheDir\": \"" + (root_data / "cache").generic_string() + "\",\n"
+                "    \"bindings\": \"" + (root_data / "bindings.ini").generic_string() + "\",\n"
+                "    \"shaderReplace\": \"" + (root / "shader-replace").generic_string() + "\",\n"
+                "    \"modsDir\": \"" + (root / "mods").generic_string() + "\"\n"
+                "  },\n"
+                "  \"launch\": {\n"
+                "    \"renderer\": \"normal\",\n"
+                "    \"subrenderWorkers\": 7,\n"
+                "    \"dsLightbar\": \"dynamic\",\n"
+                "    \"dstorageCacheGb\": 32,\n"
+                "    \"upscaler\": \"fsr\",\n"
+                "    \"upscalerMode\": \"quality\",\n"
+                "    \"frameGeneration\": \"2x\",\n"
+                "    \"streamBudget\": 5120,\n"
+                "    \"cardBudget\": 8192,\n"
+                "    \"keptMipsMb\": 256,\n"
+                "    \"customEnv\": \"BWCOMPAT_EXTRA=1\"\n"
+                "  },\n"
+                "  \"profiles\": [\n"
+                "    {\"name\": \"Other MX\", \"upscaler\": \"dlss\", \"upscalerMode\": \"balanced\"}\n"
+                "  ],\n"
+                "  \"data_root\": \"C:\\\\ShouldNotImportData\",\n"
+                "  \"cache_root\": \"C:\\\\ShouldNotImportCache\",\n"
+                "  \"runner_path\": \"C:\\\\ShouldNotUseRunner.exe\",\n"
+                "  \"larp_exe\": \"C:\\\\ShouldNotUseLarp.exe\",\n"
+                "  \"compat_exe_path\": \"C:\\\\ShouldNotUseCompat.exe\"\n"
+                "}\n";
+            WriteTextFile(root / "launcher-config.json", root_cfg);
+
+            lilith::LauncherConfig icfg;
+            const lilith::LauncherConfig before = icfg;
+            const lilith::ImportSummary isum =
+                lilith::ImportFromLauncherDirectory(root, icfg, vdst.path);
+            SX_REQUIRE(isum.ok);
+            SX_REQUIRE(isum.settings_imported >= 15);
+            SX_REQUIRE(isum.profiles_imported == 2);
+            SX_REQUIRE(isum.saves_copied == 3);
+            SX_REQUIRE(isum.mods_copied == 3);
+            SX_REQUIRE(isum.shader_replacements_copied == 2);
+            SX_REQUIRE(isum.files_copied == 9);
+            SX_REQUIRE(isum.files_skipped >= 4);
+            SX_REQUIRE(icfg.compat_renderer == "translated");
+            SX_REQUIRE(icfg.compat_upscaler == "fsr");
+            SX_REQUIRE(icfg.compat_upscaler_mode == "quality");
+            SX_REQUIRE(icfg.compat_frame_generation == "2x");
+            SX_REQUIRE(icfg.compat_hdr_peak_nits == 1500);
+            SX_REQUIRE(icfg.compat_subrender_workers == 7);
+            SX_REQUIRE(icfg.compat_ds_lightbar == "dynamic");
+            SX_REQUIRE(icfg.compat_dstorage_cache_gb == 32);
+            SX_REQUIRE(icfg.compat_stream_budget_mb == 5120);
+            SX_REQUIRE(icfg.compat_card_budget_mb == 8192);
+            SX_REQUIRE(icfg.compat_kept_mips_mb == 256);
+            SX_REQUIRE(icfg.compat_custom_env == "BWCOMPAT_EXTRA=1");
+            SX_REQUIRE(icfg.compat_tree_tessellation == "on");
+            SX_REQUIRE(icfg.compat_overlay_theme == "sunset");
+            SX_REQUIRE(icfg.compat_panel_scale == "125%");
+            SX_REQUIRE(icfg.compat_perf_overlay);
+            SX_REQUIRE(icfg.package_dir == pkg.generic_string());
+            SX_REQUIRE(icfg.data_root == before.data_root);
+            SX_REQUIRE(icfg.cache_root == before.cache_root);
+            SX_REQUIRE(icfg.runner_path == before.runner_path);
+            SX_REQUIRE(icfg.compat_exe_path == before.compat_exe_path);
+            bool found_unknown_override = false;
+            bool found_known_override = false;
+            for (const auto& kv : icfg.compat_engine_overrides) {
+                if (kv.first == "myUnknownSwitch" && kv.second == "7") found_unknown_override = true;
+                if (kv.first == "directional_shadow_quality" && kv.second == "medium") {
+                    found_known_override = true;
+                }
+                SX_REQUIRE(kv.first != "treeTessellationEnabled");
+            }
+            SX_REQUIRE(found_unknown_override);
+            SX_REQUIRE(found_known_override);
+
+            const auto cprof = lilith::EngineProfileDir(vdst.path, "compatibility");
+            SX_REQUIRE(std::filesystem::exists(cprof / "data" / "7952987A" / "save0.sav"));
+            SX_REQUIRE(std::filesystem::exists(cprof / "data" / "7952987A" / "saves" / "slot1.sav"));
+            SX_REQUIRE(std::filesystem::exists(cprof / "data" / "7952987A" / "storage" / "profile.bin"));
+            SX_REQUIRE(!std::filesystem::exists(cprof / "data" / "7952987A" / "saves" / "cache" / "junk.bin"));
+            SX_REQUIRE(!std::filesystem::exists(cprof / "data" / "7952987A" / "saves" / "saves-backup-1"));
+            SX_REQUIRE(!std::filesystem::exists(cprof / "data" / "7952987A" / "saves" / "bad.exe"));
+            SX_REQUIRE(icfg.compat_bindings_path == (cprof / "data" / "bindings.ini").string());
+            SX_REQUIRE(ReadTextFile(cprof / "data" / "bindings.ini") == "move_forward = W\n");
+            SX_REQUIRE(std::filesystem::exists(cprof / "mods" / "Kerosene.asi"));
+            SX_REQUIRE(std::filesystem::exists(cprof / "mods" / "ViceHook.dll"));
+            SX_REQUIRE(std::filesystem::exists(cprof / "mods" / "Kerosene" / "extra.dat"));
+            SX_REQUIRE(!std::filesystem::exists(cprof / "mods" / "cache"));
+            SX_REQUIRE(!std::filesystem::exists(cprof / "mods" / "all-off.txt"));
+            SX_REQUIRE(!std::filesystem::exists(cprof / "mods" / "mods.ini"));
+            SX_REQUIRE(!std::filesystem::exists(cprof / "mods" / "bad.exe"));
+            SX_REQUIRE(!std::filesystem::exists(cprof / "mods" / "bbc_mods.dll"));
+            SX_REQUIRE(!std::filesystem::exists(cprof / "mods" / "xinput1_4.dll"));
+            SX_REQUIRE(icfg.compat_shader_replace == (cprof / "shader-replace").string());
+            SX_REQUIRE(std::filesystem::exists(cprof / "shader-replace" / "abc.dxil"));
+            SX_REQUIRE(std::filesystem::exists(cprof / "shader-replace" / "abc.views"));
+            SX_REQUIRE(!std::filesystem::exists(cprof / "shader-replace" / "note.txt"));
+            SX_REQUIRE(!std::filesystem::exists(cprof / "shader-replace" / "nvidia-od"));
+            SX_REQUIRE(std::filesystem::exists(vdst.path / "profiles" / "imported" / "Other-MX.json"));
+            SX_REQUIRE(std::filesystem::exists(vdst.path / "profiles" / "imported" / "AltProfile.json"));
+        }
+
+        // Per-category checkboxes, all-false validation, existing-target skip, and
+        // a custom mods directory.
+        {
+            TempDirGuard gsrc("import_opts_src");
+            const auto gate = gsrc.path / "gate";
+            WriteTextFile(gate / "data" / "11223344" / "settings.ini", "[picture]\nupscaler = dlss\n");
+            WriteTextFile(gate / "data" / "11223344" / "save9.sav", "SAVE");
+            WriteTextFile(gate / "mods" / "a.asi", "ASI");
+            WriteTextFile(gate / "mods" / "b.dll", "DLL");
+            WriteTextFile(gate / "shader-replace" / "s.dxil", "DXIL");
+            WriteTextFile(gate / "config.json",
+                          R"({"profiles":[{"name":"P1","upscaler":"fsr"}],"upscaler":"xess"})");
+
+            {
+                TempDirGuard gd("import_opts_none");
+                lilith::LauncherConfig c;
+                lilith::ImportOptions none;
+                none.settings = none.profiles = none.saves = none.mods = none.shader_replacements = false;
+                const auto r = lilith::ImportFromLauncherDirectory(gate, c, gd.path, none);
+                SX_REQUIRE(!r.ok);
+                SX_REQUIRE(r.error == "Select at least one thing to import.");
+            }
+            {
+                TempDirGuard gd("import_opts_saves");
+                lilith::LauncherConfig c;
+                const auto before = c;
+                lilith::ImportOptions o;
+                o.settings = false; o.profiles = false; o.saves = true; o.mods = false; o.shader_replacements = false;
+                const auto r = lilith::ImportFromLauncherDirectory(gate, c, gd.path, o);
+                SX_REQUIRE(r.ok);
+                SX_REQUIRE(r.settings_imported == 0);
+                SX_REQUIRE(r.profiles_imported == 0);
+                SX_REQUIRE(r.saves_copied == 1);
+                SX_REQUIRE(r.mods_copied == 0);
+                SX_REQUIRE(r.shader_replacements_copied == 0);
+                SX_REQUIRE(c.compat_upscaler == before.compat_upscaler);
+                SX_REQUIRE(std::filesystem::exists(
+                    lilith::EngineProfileDir(gd.path, "compatibility") / "data" / "11223344" / "save9.sav"));
+                SX_REQUIRE(!std::filesystem::exists(gd.path / "profiles" / "imported" / "P1.json"));
+                SX_REQUIRE(!std::filesystem::exists(
+                    lilith::EngineProfileDir(gd.path, "compatibility") / "mods" / "a.asi"));
+            }
+            {
+                TempDirGuard gd("import_opts_mods");
+                lilith::LauncherConfig c;
+                const auto before = c;
+                lilith::ImportOptions o;
+                o.settings = false; o.profiles = false; o.saves = false; o.mods = true; o.shader_replacements = false;
+                const auto r = lilith::ImportFromLauncherDirectory(gate, c, gd.path, o);
+                SX_REQUIRE(r.ok);
+                SX_REQUIRE(r.mods_copied == 2);
+                SX_REQUIRE(r.saves_copied == 0);
+                SX_REQUIRE(r.shader_replacements_copied == 0);
+                SX_REQUIRE(r.settings_imported == 0);
+                SX_REQUIRE(r.profiles_imported == 0);
+                SX_REQUIRE(c.compat_upscaler == before.compat_upscaler);
+                SX_REQUIRE(ReadTextFile(lilith::EngineProfileDir(gd.path, "compatibility") / "mods" / "a.asi") == "ASI");
+                SX_REQUIRE(ReadTextFile(gate / "mods" / "a.asi") == "ASI");
+            }
+            {
+                TempDirGuard gd("import_opts_shader");
+                lilith::LauncherConfig c;
+                lilith::ImportOptions o;
+                o.settings = false; o.profiles = false; o.saves = false; o.mods = false; o.shader_replacements = true;
+                const auto r = lilith::ImportFromLauncherDirectory(gate, c, gd.path, o);
+                SX_REQUIRE(r.ok);
+                SX_REQUIRE(r.shader_replacements_copied == 1);
+                SX_REQUIRE(r.mods_copied == 0);
+                SX_REQUIRE(r.saves_copied == 0);
+                const auto cprof = lilith::EngineProfileDir(gd.path, "compatibility");
+                SX_REQUIRE(c.compat_shader_replace == (cprof / "shader-replace").string());
+                SX_REQUIRE(ReadTextFile(cprof / "shader-replace" / "s.dxil") == "DXIL");
+            }
+            {
+                TempDirGuard gd("import_opts_profiles");
+                lilith::LauncherConfig c;
+                const auto before = c;
+                lilith::ImportOptions o;
+                o.settings = false; o.profiles = true; o.saves = false; o.mods = false; o.shader_replacements = false;
+                const auto r = lilith::ImportFromLauncherDirectory(gate, c, gd.path, o);
+                SX_REQUIRE(r.ok);
+                SX_REQUIRE(r.profiles_imported == 1);
+                SX_REQUIRE(r.settings_imported == 0);
+                SX_REQUIRE(r.saves_copied == 0);
+                SX_REQUIRE(r.mods_copied == 0);
+                SX_REQUIRE(c.compat_upscaler == before.compat_upscaler);
+                SX_REQUIRE(std::filesystem::exists(gd.path / "profiles" / "imported" / "P1.json"));
+            }
+            {
+                TempDirGuard gd("import_opts_settings");
+                lilith::LauncherConfig c;
+                lilith::ImportOptions o;
+                o.settings = true; o.profiles = false; o.saves = false; o.mods = false; o.shader_replacements = false;
+                const auto r = lilith::ImportFromLauncherDirectory(gate, c, gd.path, o);
+                SX_REQUIRE(r.ok);
+                SX_REQUIRE(r.settings_imported >= 1);
+                SX_REQUIRE(r.profiles_imported == 0);
+                SX_REQUIRE(r.saves_copied == 0);
+                SX_REQUIRE(r.mods_copied == 0);
+                SX_REQUIRE(r.shader_replacements_copied == 0);
+                SX_REQUIRE(c.compat_upscaler == "xess");
+                SX_REQUIRE(!std::filesystem::exists(gd.path / "profiles" / "imported"));
+            }
+            {
+                TempDirGuard gd("import_opts_existing");
+                TempDirGuard cmods("import_opts_custom_mods");
+                lilith::LauncherConfig c;
+                c.compat_mods_dir = cmods.path.string();
+                WriteTextFile(cmods.path / "a.asi", "OLD");
+                lilith::ImportOptions o;
+                o.settings = false; o.profiles = false; o.saves = false; o.mods = true; o.shader_replacements = false;
+                const auto r = lilith::ImportFromLauncherDirectory(gate, c, gd.path, o);
+                SX_REQUIRE(r.ok);
+                SX_REQUIRE(r.mods_copied == 1);
+                SX_REQUIRE(r.files_skipped >= 1);
+                SX_REQUIRE(ReadTextFile(cmods.path / "a.asi") == "OLD");
+                SX_REQUIRE(ReadTextFile(cmods.path / "b.dll") == "DLL");
+                SX_REQUIRE(!std::filesystem::exists(
+                    lilith::EngineProfileDir(gd.path, "compatibility") / "mods" / "a.asi"));
+                SX_REQUIRE(c.compat_mods_dir == cmods.path.string());
+            }
+            {
+                TempDirGuard empty_src("import_empty_src");
+                TempDirGuard empty_dst("import_empty_dst");
+                WriteTextFile(empty_src.path / "readme.txt", "nothing to import");
+                lilith::LauncherConfig c;
+                const auto r = lilith::ImportFromLauncherDirectory(empty_src.path, c, empty_dst.path);
+                SX_REQUIRE(!r.ok);
+                SX_REQUIRE(r.error.find("No compatible") != std::string::npos);
+            }
+        }
+
+        // Sibling "-data" root discovery and accepted %APPDATA% launcher config
+        // matching by path overlap.
+#if defined(_WIN32)
+        {
+            TempDirGuard ab("import_appdata");
+            const auto root = ab.path / "OtherLauncher";
+            const auto root_data = ab.path / "OtherLauncher-data";
+            const auto appdata = ab.path / "Roaming";
+            WriteTextFile(root / "other-launcher.exe", "MZ");
+            WriteTextFile(root / "other.exe", "MZ");
+            WriteTextFile(root_data / "data" / "7952987A" / "settings.ini",
+                          "[picture]\nupscaler = dlss\nupscaler_mode = balanced\n");
+            WriteTextFile(root_data / "data" / "7952987A" / "saves" / "slot.sav", "SIBLING_SAVE");
+            const std::string accepted =
+                "{\n"
+                "  \"paths\": {\n"
+                "    \"larpExe\": \"" + (root / "other-launcher.exe").generic_string() + "\",\n"
+                "    \"dataDir\": \"" + (root_data / "data").generic_string() + "\"\n"
+                "  },\n"
+                "  \"launch\": {\"renderer\": \"normal\", \"subrenderWorkers\": 6}\n"
+                "}\n";
+            WriteTextFile(appdata / "app.other-launcher" / "launcher-config.json", accepted);
+            WriteTextFile(appdata / "app.other-launcher" / "profiles" / "Profile 1.json",
+                          R"({"upscaler":"fsr","upscalerMode":"balanced"})");
+            const std::string unrelated =
+                "{\n"
+                "  \"paths\": {\n"
+                "    \"larpExe\": \"" + (ab.path / "Other" / "x.exe").generic_string() + "\",\n"
+                "    \"dataDir\": \"" + (ab.path / "OtherData").generic_string() + "\"\n"
+                "  },\n"
+                "  \"launch\": {\"upscaler\": \"xess\", \"renderer\": \"native\"}\n"
+                "}\n";
+            WriteTextFile(appdata / "unrelated.app" / "launcher-config.json", unrelated);
+            WriteTextFile(appdata / "unrelated.app" / "profiles" / "Unrelated.json",
+                          R"({"upscaler":"xess"})");
+
+            std::string old_appdata;
+            {
+                const DWORD len = GetEnvironmentVariableA("APPDATA", nullptr, 0);
+                if (len > 0) {
+                    std::string buf(static_cast<std::size_t>(len), '\0');
+                    const DWORD written = GetEnvironmentVariableA("APPDATA", buf.data(), len);
+                    if (written > 0 && written < len) {
+                        buf.resize(written);
+                        old_appdata = std::move(buf);
+                    }
+                }
+            }
+            SX_REQUIRE(SetEnvironmentVariableA("APPDATA", appdata.string().c_str()) != 0);
+            TempDirGuard adst("import_appdata_dst");
+            lilith::LauncherConfig icfg;
+            const lilith::ImportSummary isum =
+                lilith::ImportFromLauncherDirectory(root, icfg, adst.path);
+            SetEnvironmentVariableA("APPDATA", old_appdata.empty() ? nullptr : old_appdata.c_str());
+            SX_REQUIRE(isum.ok);
+            SX_REQUIRE(isum.profiles_imported == 1);
+            SX_REQUIRE(isum.saves_copied == 1);
+            SX_REQUIRE(icfg.compat_upscaler == "dlss");
+            SX_REQUIRE(icfg.compat_upscaler_mode == "balanced");
+            SX_REQUIRE(icfg.compat_renderer == "translated");
+            SX_REQUIRE(icfg.compat_subrender_workers == 6);
+            SX_REQUIRE(std::filesystem::exists(adst.path / "profiles" / "imported" / "Profile-1.json"));
+            SX_REQUIRE(!std::filesystem::exists(adst.path / "profiles" / "imported" / "Unrelated.json"));
+        }
+#endif
     }
 
     // FasterMP multiplayer validation, parsing, SHA-256, Ed25519 signature, and online env isolation.

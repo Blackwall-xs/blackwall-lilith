@@ -122,6 +122,7 @@ const char* const kAllowedTriState = "auto,on,off";
 const char* const kAllowedYellowFilter = "auto,0%,25%,50%,75%,100%";
 const char* const kAllowedHeadphones = "auto,1,0";
 const char* const kAllowedDsSpeaker = "auto,off,police,all";
+const char* const kAllowedGpuUpload = "auto,off";
 const char* const kAllowedLightbar = "auto,dynamic,off";
 const char* const kAllowedPerfAlerts = "auto,always,off";
 const char* const kAllowedPanelScales = "auto,75%,100%,125%,150%,200%";
@@ -296,6 +297,7 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
         {"compat_tree_tessellation", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_async_compute", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_large_pages", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
+        {"compat_gpu_upload", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedGpuUpload, "auto or off"},
         {"compat_subrender_workers", ConfigFieldType::kInt, "0", 0, 8, nullptr, "0 (auto) or 5..8"},
         {"compat_lazy_pipelines", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_prepare_mode", ConfigFieldType::kEnum, "full", 0, 0, kAllowedPrepareMode, "full, balanced, or fast"},
@@ -691,6 +693,7 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
 
     read_enum("compat_async_compute", kAllowedTriState, "auto", cfg.compat_async_compute);
     read_bool("compat_large_pages", false, cfg.compat_large_pages);
+    read_enum("compat_gpu_upload", kAllowedGpuUpload, "auto", cfg.compat_gpu_upload);
     read_clamped_int("compat_subrender_workers", 0, 0, 8, cfg.compat_subrender_workers);
     read_enum("compat_lazy_pipelines", kAllowedTriState, "auto", cfg.compat_lazy_pipelines);
     read_enum("compat_prepare_mode", kAllowedPrepareMode, "full", cfg.compat_prepare_mode);
@@ -848,6 +851,7 @@ std::string SerializeConfig(const LauncherConfig& cfg) {
     obj.Set("compat_tree_tessellation", json::Value::MakeString(cfg.compat_tree_tessellation));
     obj.Set("compat_async_compute", json::Value::MakeString(cfg.compat_async_compute));
     obj.Set("compat_large_pages", json::Value::MakeBool(cfg.compat_large_pages));
+    obj.Set("compat_gpu_upload", json::Value::MakeString(cfg.compat_gpu_upload));
     obj.Set("compat_subrender_workers", json::Value::MakeInt(cfg.compat_subrender_workers));
     obj.Set("compat_lazy_pipelines", json::Value::MakeString(cfg.compat_lazy_pipelines));
     obj.Set("compat_prepare_mode", json::Value::MakeString(cfg.compat_prepare_mode));
@@ -1369,6 +1373,7 @@ void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id) {
         cfg.compat_frame_generator = def.compat_frame_generator;
         cfg.compat_reflex = def.compat_reflex;
         cfg.compat_async_compute = def.compat_async_compute;
+        cfg.compat_gpu_upload = def.compat_gpu_upload;
         cfg.compat_shadow_fix = def.compat_shadow_fix;
         cfg.compat_amd_foliage_fix = def.compat_amd_foliage_fix;
         cfg.compat_steady_light = def.compat_steady_light;
@@ -1498,6 +1503,7 @@ int CountNonDefaultCompatSettings(const LauncherConfig& cfg) {
     if (cfg.compat_tree_tessellation != d.compat_tree_tessellation) ++n;
     if (cfg.compat_async_compute != d.compat_async_compute) ++n;
     if (cfg.compat_large_pages != d.compat_large_pages) ++n;
+    if (cfg.compat_gpu_upload != d.compat_gpu_upload) ++n;
     if (cfg.compat_subrender_workers != d.compat_subrender_workers) ++n;
     if (cfg.compat_lazy_pipelines != d.compat_lazy_pipelines) ++n;
     if (cfg.compat_prepare_mode != d.compat_prepare_mode) ++n;
