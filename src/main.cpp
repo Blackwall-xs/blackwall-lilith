@@ -627,15 +627,6 @@ void DrawHairlineDivider(float width, float s) {
     ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
 }
 
-std::string DerivePackageTitle(const std::string& package_dir) {
-    if (package_dir.empty()) return "Blackwall";
-    std::filesystem::path p(package_dir);
-    std::string leaf = p.filename().string();
-    if (leaf.empty()) leaf = p.parent_path().filename().string();
-    if (leaf.empty()) return "Blackwall";
-    return leaf;
-}
-
 std::filesystem::path DiscoverSelfExePath(const char* argv0) {
     std::error_code ec;
 #if defined(_WIN32)
@@ -1035,7 +1026,7 @@ int main(int argc, char** argv) {
     std::string inline_error_banner;
     if (cfg.runner_path.empty()) {
         inline_error_banner =
-            "No runner executable found beside Lilith. Place blackwall.exe or bwcompat.exe here, or pass --runner.";
+            lilith::i18n::Tr("No runner executable found beside Lilith. Place blackwall.exe or bwcompat.exe here, or pass --runner.");
         log_buffer.Push(lilith::LogSignal::kWarn, "lilith", inline_error_banner);
     }
 
@@ -1112,7 +1103,7 @@ int main(int argc, char** argv) {
     bool show_changes_popup = false;
     char settings_search[128] = {};
     std::string insp_title = "Console profile";
-    std::string insp_desc = "Hardware console model seen by the game. Series X adds detail; Series S lowers streaming pool; PS5 Pro applies the high-end graphics preset on Series X runtime.";
+    std::string insp_desc = "Series S saves VRAM. Series X adds detail. PS5 Pro applies the high-end RT preset on Series X runtime.";
     std::string insp_fps = "Moderate";
     std::string insp_vram = "6.2 - 8.9 GB";
     const auto& kLocales = lilith::i18n::GetSupportedLocales();
@@ -1143,6 +1134,8 @@ int main(int argc, char** argv) {
 
     TopTab active_tab = TopTab::kPlay;
     SettingsSubTab settings_sub = SettingsSubTab::kGraphics;
+    SettingsSubTab prev_settings_sub = SettingsSubTab::kGraphics;
+    std::string prev_search_low;
     SystemSubTab sys_sub = SystemSubTab::kHealth;
     ConsoleFilter console_filter = ConsoleFilter::kAll;
     float progress_fraction = 0.0f;
@@ -1247,7 +1240,6 @@ int main(int argc, char** argv) {
     };
 
     static const char* const kConsoleVals[] = {"series-x", "series-s"};
-    static const char* const kConsoleLabels[] = {"Series X", "Series S"};
     static const char* const kResVals[] = {"auto", "1280x720", "1280x800", "1920x1080", "2560x1440", "3440x1440", "3840x2160"};
     static const char* const kResLabels[] = {"Auto (default)", "1280 x 720", "1280 x 800", "1920 x 1080", "2560 x 1440", "3440 x 1440 (UW)", "3840 x 2160 (4K)"};
     static const char* const kDispVals[] = {"auto", "borderless", "windowed"};
@@ -1791,7 +1783,7 @@ int main(int argc, char** argv) {
         const bool pkg_ok = !cfg.package_dir.empty() && lilith::ValidatePackageDirectory(cfg.package_dir, pkg_err_live);
         const float time_s = static_cast<float>(SDL_GetTicks()) * 0.001f;
 
-        std::string gpu_label = is_compat ? "Compatibility Runtime" : "Detecting GPU...";
+        std::string gpu_label = is_compat ? lilith::i18n::Tr("Compatibility Runtime") : lilith::i18n::Tr("Detecting GPU...");
         std::string gpu_vram = "";
         bool doc_pass = false;
         bool doc_ready = false;
@@ -1811,11 +1803,6 @@ int main(int argc, char** argv) {
         }
 
         const bool ready_to_play = runner_ok && pkg_ok;
-        const std::string status_headline = is_running
-                                                ? progress_label
-                                                : ready_to_play ? "Ready to play"
-                                                                : (!pkg_ok ? "Choose game folder" : "Runner missing");
-
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
@@ -1855,6 +1842,44 @@ int main(int argc, char** argv) {
         ImGui::PopFont();
 
         auto Tr = [](const char* s_key) -> const char* { return lilith::i18n::Tr(s_key); };
+        auto tr_preset_label = [&](const std::string& p) -> const char* {
+            if (p == "max-fps") return Tr("Max FPS");
+            if (p == "performance") return Tr("Performance");
+            if (p == "balanced") return Tr("Balanced");
+            if (p == "quality") return Tr("Quality");
+            if (p == "max-quality") return Tr("Max Quality");
+            if (p == "custom") return Tr("Custom");
+            return Tr("Default");
+        };
+        auto tr_upscaler_label = [&](const std::string& u) -> std::string {
+            if (u == "off") return Tr("Game Default");
+            if (u == "dlss") return "DLSS";
+            if (u == "fsr") return "FSR";
+            if (u == "xess") return "XeSS";
+            return u;
+        };
+        auto tr_upscaler_mode_label = [&](const std::string& m) -> std::string {
+            if (m == "auto") return Tr("Auto");
+            if (m == "native") return Tr("Native (DLAA)");
+            if (m == "ultra quality") return Tr("Ultra Quality");
+            if (m == "quality") return Tr("Quality");
+            if (m == "balanced") return Tr("Balanced");
+            if (m == "performance") return Tr("Performance");
+            if (m == "ultra performance") return Tr("Ultra Performance");
+            return m;
+        };
+        auto tr_renderer_label = [&](const std::string& r) -> const char* {
+            if (r == "translated") return Tr("Translated");
+            if (r == "native") return Tr("Native");
+            return Tr("Auto");
+        };
+        auto tr_profile_label = [&](const std::string& p) -> const char* {
+            if (p == "default" || p == "Default") return Tr("Default");
+            return p.c_str();
+        };
+        auto tr_status = [&](const std::string& st) -> const char* {
+            return Tr(st.c_str());
+        };
         auto draw_play_quick_menu = [&](const char* popup_id) {
             ImGui::PushStyleColor(ImGuiCol_PopupBg, Rgba(0x14141EFFU, 0.98f));
             ImGui::PushStyleColor(ImGuiCol_Border, Rgba(kColWhite, 0.16f));
@@ -1945,7 +1970,7 @@ int main(int argc, char** argv) {
         }
 
         // Right-side active engine quick pill tucked cleanly left of window buttons.
-        const char* eng_pill_txt = is_compat ? "Compatibility" : "Core Engine";
+        const char* eng_pill_txt = is_compat ? Tr("Compatibility") : Tr("Core Engine");
         const float ep_w = 192.0f * s;
         const float ep_h = 42.0f * s;
         const ImVec2 ep0(wb_x0 - 16.0f * s - ep_w, w0.y + 17.0f * s);
@@ -1997,12 +2022,12 @@ int main(int argc, char** argv) {
             ImGui::BeginChild("SetupBody", ImVec2(siw, sh - sp * 2.0f), ImGuiChildFlags_None);
 
             ImGui::PushFont(fonts.page);
-            ImGui::TextColored(Rgba(kColWhite), "First-Time Setup");
+            ImGui::TextColored(Rgba(kColWhite), "%s", Tr("First-Time Setup"));
             ImGui::PopFont();
             ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
             ImGui::PushFont(fonts.body);
-            ImGui::TextColored(Rgba(kColTextSub),
-                               "Choose where Lilith stores your profile folder, saves, shader cache, and settings.");
+            ImGui::TextColored(Rgba(kColTextSub), "%s",
+                               Tr("Choose where Lilith stores your profile folder, saves, shader cache, and settings."));
             ImGui::PopFont();
             ImGui::Dummy(ImVec2(0.0f, 20.0f * s));
 
@@ -2052,7 +2077,7 @@ int main(int argc, char** argv) {
                     }
                     ImGui::PopFont();
                     ImGui::SetCursorScreenPos(ImVec2(p1.x - 162.0f * s, p0.y + 72.0f * s));
-                    if (DrawGhostPillButton("setup_browse", "Browse...", ImVec2(140.0f * s, 38.0f * s), false, s, fonts.body)) {
+                    if (DrawGhostPillButton("setup_browse", Tr("Browse..."), ImVec2(140.0f * s, 38.0f * s), false, s, fonts.body)) {
                         setup_choice = 1;
                         SDL_ShowOpenFolderDialog(OnFolderDialogResult, &profile_dialog, window,
                                                  setup_custom_dir[0] ? setup_custom_dir : launcher_dir.string().c_str(), false);
@@ -2061,14 +2086,14 @@ int main(int argc, char** argv) {
                 ImGui::SetCursorScreenPos(ImVec2(p0.x, p1.y + 14.0f * s));
             };
 
-            draw_loc_card(0, "Same folder as launcher", "PORTABLE",
+            draw_loc_card(0, Tr("Same folder as launcher"), Tr("PORTABLE"),
                           portable_data_dir.string(),
-                          "Keeps lilith_config.json and profiles beside lilith-launcher.exe.");
-            draw_loc_card(1, "Custom folder", "", "",
-                          "Browse or type any writable folder on your PC.");
-            draw_loc_card(2, "Default system folder", "",
+                          Tr("Keeps lilith_config.json and profiles beside lilith-launcher.exe."));
+            draw_loc_card(1, Tr("Custom folder"), "", "",
+                          Tr("Browse or type any writable folder on your PC."));
+            draw_loc_card(2, Tr("Default system folder"), "",
                           default_sys_dir.string(),
-                          "Stores profiles inside your Windows user AppData folder.");
+                          Tr("Stores profiles inside your Windows user AppData folder."));
 
             if (!setup_error.empty()) {
                 ImGui::PushFont(fonts.small);
@@ -2078,7 +2103,7 @@ int main(int argc, char** argv) {
 
             const float cta_y = (sh - sp * 2.0f) - 56.0f * s;
             ImGui::SetCursorPos(ImVec2(0.0f, cta_y + 4.0f * s));
-            if (DrawGhostPillButton("setup_import", "Import Profiles & Settings...", ImVec2(292.0f * s, 44.0f * s), false, s, fonts.small)) {
+            if (DrawGhostPillButton("setup_import", Tr("Import Profiles & Settings..."), ImVec2(292.0f * s, 44.0f * s), false, s, fonts.small)) {
                 SDL_ShowOpenFolderDialog(OnFolderDialogResult, &import_dialog, window, nullptr, false);
             }
             if (!import_status_text.empty()) {
@@ -2089,7 +2114,7 @@ int main(int argc, char** argv) {
                 ImGui::PopFont();
             }
             ImGui::SetCursorPos(ImVec2(siw - 220.0f * s, cta_y));
-            if (DrawBigPlayButton("setup_go", "Continue", ImVec2(220.0f * s, 52.0f * s), false, fonts.title, s, true, false)) {
+            if (DrawBigPlayButton("setup_go", Tr("Continue"), ImVec2(220.0f * s, 52.0f * s), false, fonts.title, s, true, false)) {
                 apply_profile_location(setup_choice, setup_custom_dir, setup_error);
             }
 
@@ -2102,13 +2127,13 @@ int main(int argc, char** argv) {
             const float heading_y = body_y + (std::max)(8.0f * s, (body_h - 540.0f * s) * 0.30f);
 
             ImGui::PushFont(fonts.page);
-            const char* heading = "Choose Your Engine";
+            const char* heading = Tr("Choose Your Engine");
             const ImVec2 hsz = ImGui::CalcTextSize(heading);
             bg->AddText(ImVec2(w0.x + (W - hsz.x) * 0.5f, heading_y), Col(kColWhite), heading);
             ImGui::PopFont();
 
             ImGui::PushFont(fonts.body);
-            const char* sub = "Select which Blackwall engine Lilith should open. You can switch anytime from the Engines tab.";
+            const char* sub = Tr("Select which Blackwall engine Lilith should open. You can switch anytime from the Engines tab.");
             const ImVec2 ssz = ImGui::CalcTextSize(sub);
             bg->AddText(ImVec2(w0.x + (W - ssz.x) * 0.5f, heading_y + hsz.y + 12.0f * s), Col(kColTextSub), sub);
             ImGui::PopFont();
@@ -2145,9 +2170,9 @@ int main(int argc, char** argv) {
                 bg->AddLine(ImVec2(p0.x + cr, p0.y + 1.0f), ImVec2(p1.x - cr, p0.y + 1.0f),
                             Col(kColWhite, 0.30f), 1.0f);
 
-                DrawChip(bg, ImVec2(p0.x + pad, p0.y + 24.0f * s), active ? "CURRENT" : tag,
+                DrawChip(bg, ImVec2(p0.x + pad, p0.y + 24.0f * s), active ? Tr("CURRENT") : tag,
                          active ? kColCrimsonHot : kColInfo, fonts.small, s);
-                const char* inst_txt = installed ? "INSTALLED" : "MISSING";
+                const char* inst_txt = installed ? Tr("INSTALLED") : Tr("MISSING");
                 ImGui::PushFont(fonts.small);
                 const float inst_w = ImGui::CalcTextSize(inst_txt).x + 20.0f * s;
                 ImGui::PopFont();
@@ -2173,21 +2198,21 @@ int main(int argc, char** argv) {
                 ImGui::SetCursorScreenPos(ImVec2(p0.x + pad, p1.y - pad - 52.0f * s));
                 const bool cta_clicked = DrawBigPlayButton(
                     idx == 0 ? "pick_core" : "pick_compat",
-                    idx == 0 ? "Open Blackwall Core" : "Open Blackwall Compatibility",
+                    idx == 0 ? Tr("Open Blackwall Core") : Tr("Open Blackwall Compatibility"),
                     ImVec2(card_w - pad * 2.0f, 52.0f * s), false, fonts.body_bold, s, active, true);
                 if (top_clicked || cta_clicked) pick_choice = idx;
             };
 
-            picker_card(0, "pick_0", "Blackwall Core", "PRIMARY",
-                        "Original C++20 title runner with D3D12 and Vulkan backends, doctor diagnostics, and pipeline warm-up.",
+            picker_card(0, "pick_0", "Blackwall Core", Tr("PRIMARY"),
+                        Tr("Original C++20 title runner with D3D12 and Vulkan backends, doctor diagnostics, and pipeline warm-up."),
                         "blackwall.exe");
-            picker_card(1, "pick_1", "Blackwall Compatibility", "SECOND ENGINE",
-                        "Windows D3D12 compatibility runtime with Translated and Native paths, F1 overlay, and isolated shader cache.",
+            picker_card(1, "pick_1", "Blackwall Compatibility", Tr("SECOND ENGINE"),
+                        Tr("Windows D3D12 compatibility runtime with Translated and Native paths, F1 overlay, and isolated shader cache."),
                         "bwcompat.exe");
 
             ImGui::PushFont(fonts.small);
-            const std::string foot = "Profile folder: " + cfg.data_root +
-                                     "   ·   Profile, save, and shader caches stay isolated per engine.";
+            const std::string foot = std::string(Tr("Profile folder")) + ": " + cfg.data_root +
+                                     "   -   " + Tr("Profile, save, and shader caches stay isolated per engine.");
             const ImVec2 fsz = ImGui::CalcTextSize(foot.c_str());
             bg->AddText(ImVec2(w0.x + (W - fsz.x) * 0.5f, cards_y + card_h + 20.0f * s),
                         Col(kColTextMuted), foot.c_str());
@@ -2211,7 +2236,7 @@ int main(int argc, char** argv) {
 
             // Left-bottom hero status headline + GPU line.
             const std::string localized_status = is_running
-                ? progress_label
+                ? tr_status(progress_label)
                 : ready_to_play ? std::string(Tr("Ready to play"))
                                 : (!pkg_ok ? std::string(Tr("Choose game folder")) : std::string(Tr("Runner missing")));
             ImGui::PushFont(fonts.body);
@@ -2241,8 +2266,8 @@ int main(int argc, char** argv) {
                 bg->AddRect(a0, a1, Col(ac, 0.50f), 12.0f * s, 0, 1.0f);
                 const std::string atxt = !inline_error_banner.empty()
                                              ? inline_error_banner
-                                             : (unclean_prev_banner ? "Previous session ended uncleanly. Open Settings > Advanced."
-                                                                    : ("Crash: " + crash_banner.crash_class));
+                                             : (unclean_prev_banner ? std::string(Tr("Previous session ended uncleanly. Open Settings > Advanced."))
+                                                                    : (std::string(Tr("Crash")) + ": " + crash_banner.crash_class));
                 ImGui::PushFont(fonts.small);
                 ImGui::SetCursorScreenPos(ImVec2(a0.x + 14.0f * s, a0.y + 10.0f * s));
                 ImGui::PushTextWrapPos(a1.x - 14.0f * s);
@@ -2332,26 +2357,23 @@ int main(int argc, char** argv) {
                 gfx_summary = (cfg.compat_console == "series-s") ? "Series S"
                                                                  : ((cfg.compat_max_rt && cfg.compat_ray_reconstruction != "off") ? "PS5 Pro" : "Series X");
                 if (cfg.compat_upscaler != "off") {
-                    std::string up = cfg.compat_upscaler;
-                    std::transform(up.begin(), up.end(), up.begin(),
-                                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-                    gfx_summary += ", " + up;
+                    gfx_summary += ", " + tr_upscaler_label(cfg.compat_upscaler);
                     if (cfg.compat_upscaler_mode != "auto") {
-                        gfx_summary += " " + cfg.compat_upscaler_mode;
+                        gfx_summary += " " + tr_upscaler_mode_label(cfg.compat_upscaler_mode);
                     }
                 } else {
-                    gfx_summary += ", " + cfg.compat_renderer;
+                    gfx_summary += std::string(", ") + tr_renderer_label(cfg.compat_renderer);
                 }
             } else {
                 gfx_summary = std::string("Core, ") + (cfg.gpu_backend == "vulkan" ? "Vulkan" : "D3D12");
             }
             const std::string screen_summary = is_compat
-                ? (cfg.compat_resolution == "auto" ? "Auto" : cfg.compat_resolution)
-                : "Auto";
+                ? (cfg.compat_resolution == "auto" ? std::string(Tr("Auto")) : cfg.compat_resolution)
+                : std::string(Tr("Auto"));
             const std::string shader_summary = (cached_shader_count > 0)
                 ? (std::string(Tr("Prepared")) + " (" + std::to_string(cached_shader_count) + (cached_shader_count >= 500 ? "+" : "") + ")")
                 : std::string(Tr("Not checked"));
-            std::string vram_summary = gpu_vram.empty() ? "Detecting..." : gpu_vram;
+            std::string vram_summary = gpu_vram.empty() ? std::string(Tr("Detecting...")) : gpu_vram;
             if (is_compat) {
                 const double est = lilith::EstimateCompatVramGib(cfg);
                 char vb[64];
@@ -2383,7 +2405,7 @@ int main(int argc, char** argv) {
             }
             ImGui::PopStyleVar(2);
             ImGui::PopStyleColor(4);
-            const char* right_hint = is_compat ? Tr("F1 opens the in-game overlay") : "Isolated profile under profiles/blackwall";
+            const char* right_hint = is_compat ? Tr("F1 opens the in-game overlay") : Tr("Isolated profile under profiles/blackwall");
             const ImVec2 hsz = ImGui::CalcTextSize(right_hint);
             bg->AddText(ImVec2(w1.x - edge_x - hsz.x, w1.y - 28.0f * s), Col(kColTextMuted), right_hint);
             ImGui::PopFont();
@@ -2453,7 +2475,7 @@ int main(int argc, char** argv) {
                 ImGui::InputTextWithHint("##set_search", Tr("Find a setting..."), settings_search, sizeof(settings_search));
                 ImGui::PopFont();
                 ImGui::SetCursorScreenPos(ImVec2(bar_start_x + cw - prof_w, bar_start_y));
-                DrawGhostPillButton("prof_badge", cfg.active_profile.c_str(), ImVec2(prof_w, 34.0f * s), false, s, fonts.small);
+                DrawGhostPillButton("prof_badge", tr_profile_label(cfg.active_profile), ImVec2(prof_w, 34.0f * s), false, s, fonts.small);
 
                 ImGui::SetCursorScreenPos(ImVec2(bar_start_x, bar_start_y + 38.0f * s));
                 ImGui::GetWindowDrawList()->AddLine(ImVec2(bar_start_x, bar_start_y + 38.0f * s),
@@ -2473,7 +2495,7 @@ int main(int argc, char** argv) {
                 const bool over_vram = (total_vram > 1.0 && est_vram > total_vram * 0.96);
                 if (is_compat) {
                     const std::string fit_msg = (over_vram ? std::string(Tr("Likely too much VRAM for")) : std::string(Tr("Your setup fits on"))) +
-                                                " " + (gpu_label.empty() ? "your GPU" : gpu_label);
+                                                " " + (gpu_label.empty() ? std::string(Tr("your GPU")) : gpu_label);
                     ImGui::PushFont(fonts.title);
                     ImGui::TextColored(Rgba(over_vram ? kColWarn : kColWhite), "%s", fit_msg.c_str());
                     ImGui::PopFont();
@@ -2487,7 +2509,8 @@ int main(int argc, char** argv) {
                 }();
                 auto matches_search = [&](const char* title, const char* desc) {
                     if (search_low.empty()) return true;
-                    std::string hay = std::string(title ? title : "") + " " + (desc ? desc : "");
+                    std::string hay = std::string(title ? title : "") + " " + (desc ? desc : "") + " " +
+                                      (title ? Tr(title) : "") + " " + (desc ? Tr(desc) : "");
                     std::transform(hay.begin(), hay.end(), hay.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                     return hay.find(search_low) != std::string::npos;
                 };
@@ -2540,6 +2563,12 @@ int main(int argc, char** argv) {
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
                 ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
                 ImGui::BeginChild("SetScroll", ImVec2(left_w, avail_h), ImGuiChildFlags_None);
+                if (settings_sub != prev_settings_sub || search_low != prev_search_low) {
+                    ImGui::SetScrollY(0.0f);
+                    prev_settings_sub = settings_sub;
+                    prev_search_low = search_low;
+                }
+                ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
                 const float row_w = left_w - 18.0f * s;
 
                 auto track_hover = [&](const char* title, const char* desc, const char* fps_imp, const char* vram_imp) {
@@ -2552,7 +2581,7 @@ int main(int argc, char** argv) {
                 };
                 auto begin_row = [&](const char* title, const char* desc, float ctrl_w, float ctrl_h, float& out_ctrl_x, float& out_ctrl_y, float& out_next_y) {
                     const ImVec2 r0 = ImGui::GetCursorPos();
-                    DrawSettingRowHeader(title, desc, row_w - ctrl_w - 24.0f * s, fonts, s);
+                    DrawSettingRowHeader(Tr(title), Tr(desc), row_w - ctrl_w - 24.0f * s, fonts, s);
                     const float hdr_end_y = ImGui::GetCursorPosY();
                     out_ctrl_x = r0.x + row_w - ctrl_w;
                     out_ctrl_y = r0.y + 4.0f * s;
@@ -2564,10 +2593,13 @@ int main(int argc, char** argv) {
                     if (!matches_search(title, desc)) return false;
                     float cx = 0.0f, cy = 0.0f, ny = 0.0f;
                     begin_row(title, desc, ctrl_w * s, 38.0f * s, cx, cy, ny);
+                    std::vector<const char*> tr_labels;
+                    tr_labels.reserve(static_cast<std::size_t>(count));
+                    for (int i = 0; i < count; ++i) tr_labels.push_back(Tr(labels[i]));
                     ImGui::SetCursorPos(ImVec2(cx, cy));
                     ImGui::PushFont(fonts.body);
                     ImGui::SetNextItemWidth(ctrl_w * s);
-                    const bool chg = ImGui::Combo(id, &idx, labels, count);
+                    const bool chg = ImGui::Combo(id, &idx, tr_labels.data(), count);
                     ImGui::PopFont();
                     track_hover(title, desc, fps_i, vram_i);
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
@@ -2578,11 +2610,25 @@ int main(int argc, char** argv) {
                                    const char* const* labels, int count, int& idx, float ctrl_w = 280.0f,
                                    const char* fps_i = "Low", const char* vram_i = "Low") {
                     if (!matches_search(title, desc)) return false;
+                    std::vector<const char*> tr_labels;
+                    tr_labels.reserve(static_cast<std::size_t>(count));
+                    float max_lbl_w = 0.0f;
+                    ImGui::PushFont(fonts.small);
+                    for (int i = 0; i < count; ++i) {
+                        const char* tl = Tr(labels[i]);
+                        tr_labels.push_back(tl);
+                        max_lbl_w = (std::max)(max_lbl_w, ImGui::CalcTextSize(tl).x);
+                    }
+                    ImGui::PopFont();
+                    const float eff_w = std::clamp(
+                        (std::max)(ctrl_w * s, (max_lbl_w + 26.0f * s) * static_cast<float>(count) + 8.0f * s),
+                        ctrl_w * s,
+                        row_w * 0.63f);
                     float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                    begin_row(title, desc, ctrl_w * s, 40.0f * s, cx, cy, ny);
+                    begin_row(title, desc, eff_w, 40.0f * s, cx, cy, ny);
                     ImGui::SetCursorPos(ImVec2(cx, cy));
                     const int prev = idx;
-                    idx = DrawSegmentedControl(id, labels, count, idx, ctrl_w * s, 40.0f * s, s, fonts.small);
+                    idx = DrawSegmentedControl(id, tr_labels.data(), count, idx, eff_w, 40.0f * s, s, fonts.small);
                     track_hover(title, desc, fps_i, vram_i);
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
                     DrawHairlineDivider(row_w, s);
@@ -2622,7 +2668,7 @@ int main(int argc, char** argv) {
                     int con_profile_idx = (cfg.compat_console == "series-s") ? 0
                                         : ((cfg.compat_max_rt && cfg.compat_ray_reconstruction != "off") ? 2 : 1);
                     const char* cp_lbls[] = {"Series S", "Series X", "PS5 Pro"};
-                    if (seg_row("s_cprof", Tr("Console profile"),
+                    if (seg_row("s_cprof", "Console profile",
                                 "Series S saves VRAM. Series X adds detail. PS5 Pro applies the high-end RT preset on Series X runtime.",
                                 cp_lbls, 3, con_profile_idx, 330.0f, "Moderate", "6.2 - 8.9 GB")) {
                         lilith::LauncherConfig cand = cfg;
@@ -2638,87 +2684,87 @@ int main(int argc, char** argv) {
                             sync_editors_from_cfg();
                         }
                     }
-                    seg_row("s_up", Tr("Upscaling"), "Game Default (TAAU), DLSS, FSR, or XeSS (BWCOMPAT_UPSCALER).", kUpLabels, 4, edit_up_idx, 400.0f, "High", "Moderate");
-                    combo_row("##s_upm", Tr("Upscaling mode"), "Internal render scale preset (BWCOMPAT_UPSCALER_SCALE).", kUpModeLabels, 7, edit_up_mode_idx, 250.0f, "High", "Moderate");
-                    combo_row("##s_dlssp", Tr("DLSS model preset"), "DLSS Super Resolution model preset A..M (BWCOMPAT_DLSS_PRESET).", kPresetLabels, 10, edit_dlss_preset_idx, 180.0f, "Moderate", "Low");
-                    combo_row("##s_rrp", Tr("RR preset"), "DLSS Ray Reconstruction model preset A..M (BWCOMPAT_RR_PRESET).", kPresetLabels, 10, edit_rr_preset_idx, 180.0f, "Moderate", "Moderate");
-                    combo_row("##s_i8", Tr("DLSS INT8 mode"), "Optional INT8 runtime package mode (BWCOMPAT_DLSS_INT8).", kInt8Labels, 7, edit_int8_idx, 220.0f, "Moderate", "Low");
-                    seg_row("s_i8fg", Tr("INT8 FG engine"), "Frame generator used with DLSS INT8 (BWCOMPAT_DLSS_INT8_FG_ENGINE).", kInt8FgLabels, 2, edit_int8_fg_idx, 220.0f, "Low", "Low");
-                    combo_row("##s_sh", Tr("Sharpness"), "Post-upscale sharpening amount (BWCOMPAT_SHARPENING).", kSharpLabels, 12, edit_sharp_idx, 180.0f, "None", "None");
-                    seg_row("s_shp", Tr("Sharpener"), "AMD RCAS (anti-ringing) or CAS (contrast adaptive).", kSharpenerLabels, 2, edit_sharpener_idx, 220.0f, "None", "None");
-                    seg_row("s_fg", Tr("Frame generation"), "Generated frames multiplier: Off, 2x, 3x, or 4x (BWCOMPAT_FRAME_GENERATION).", kFgLabels, 4, edit_fg_idx, 280.0f, "High", "+0.5 - 0.8 GB");
-                    seg_row("s_fgi", Tr("Frame generation type"), "Select DLSS, FSR, or XeSS frame generation (BWCOMPAT_FRAME_GENERATOR).", kFgImplLabels, 4, edit_fg_impl_idx, 360.0f, "Moderate", "Low");
-                    seg_row("s_rr", Tr("Ray Reconstruction"), "DLSS RT denoiser: Off, On, or Force On (BWCOMPAT_RR).", kRrLabels, 3, edit_rr_idx, 290.0f, "Moderate", "+0.4 GB");
-                    toggle_row("s_mrt", Tr("Max Ray Tracing"), "Raw reflection rays for Ray Reconstruction (BWCOMPAT_RR_RAW_TITLE).", edit_max_rt, "High", "+0.7 GB");
-                    seg_row("s_tex", Tr("Texture detail"), "Lower levels save VRAM on streamed textures (BWCOMPAT_TEXTURE_DETAIL).", kTexLabels, 3, edit_tex_idx, 360.0f, "Low", "-0.9 to -1.6 GB");
-                    toggle_row("s_aniso", Tr("16x Anisotropic Filtering"), "Force crisp 16x anisotropic texture filtering (BWCOMPAT_ANISO_16).", edit_aniso, "Negligible", "Minimal");
-                    toggle_row("s_frefl", Tr("Full-Detail Reflections"), "Trace RT reflections at full grid detail (BWCOMPAT_FULL_REFLECTIONS).", edit_full_refl, "Moderate", "+0.4 GB");
-                    toggle_row("s_rtfar", Tr("Far RT Reflections"), "Include distant cars and pedestrians in RT reflections (BWCOMPAT_RT_FAR_OBJECTS).", edit_rt_far, "Moderate", "+0.3 GB");
-                    toggle_row("s_slight", Tr("Steady Indirect Light"), "Keep more GI history across frames in Native mode (BWCOMPAT_STEADY_INDIRECT_LIGHT).", edit_steady_light, "Low", "Minimal");
-                    combo_row("##s_draw", Tr("Draw distance"), "Scale object, grass, and LOD distances (BWCOMPAT_DRAW_SCALE).", kDrawLabels, 6, edit_draw_idx, 180.0f, "High", "Moderate");
-                    combo_row("##s_crowd", Tr("Pedestrian density"), "Ambient pedestrian spawn density (BWCOMPAT_CROWD_DENSITY).", kDensLabels, 8, edit_crowd_idx, 180.0f, "Moderate", "Low");
-                    combo_row("##s_traf", Tr("Traffic density"), "Road and parked vehicle spawn density (BWCOMPAT_TRAFFIC_DENSITY).", kDensLabels, 8, edit_traffic_idx, 180.0f, "Moderate", "Low");
-                    seg_row("s_dof", Tr("Depth of field"), "Off disables depth-of-field blur (BWCOMPAT_DEPTH_OF_FIELD).", kTriLabels, 3, edit_dof_idx, 240.0f, "Low", "None");
-                    seg_row("s_vig", Tr("Vignette"), "Off removes darkened screen corners (BWCOMPAT_VIGNETTE).", kTriLabels, 3, edit_vig_idx, 240.0f, "None", "None");
-                    seg_row("s_avig", Tr("Aim vignette"), "Off removes vignette while aiming or driving fast (BWCOMPAT_AIM_VIGNETTE).", kTriLabels, 3, edit_aim_vig_idx, 240.0f, "None", "None");
-                    seg_row("s_dedg", Tr("Dark edges"), "Off removes composite dark edge gradient (BWCOMPAT_DARK_EDGES).", kTriLabels, 3, edit_dark_edges_idx, 240.0f, "None", "None");
-                    seg_row("s_haze", Tr("Heat haze"), "Off skips heat shimmer distortion (BWCOMPAT_HEAT_HAZE).", kTriLabels, 3, edit_haze_idx, 240.0f, "Low", "None");
-                    combo_row("##s_yel", Tr("Yellow filter"), "Strength of the warm tint (BWCOMPAT_YELLOW_FILTER).", kYelLabels, 6, edit_yel_idx, 180.0f, "None", "None");
-                    seg_row("s_fog", Tr("Fog filter"), "Native fog and smoke filter override (BWCOMPAT_FOG_FILTER).", kTriLabels, 3, edit_fog_idx, 240.0f, "Low", "None");
-                    toggle_row("s_sfix", Tr("Sharp shadows"), "High-resolution sun and nighttime local shadows (BWCOMPAT_SHADOW_FIX).", edit_shadow_fix, "Moderate", "Low");
-                    toggle_row("s_afol", Tr("AMD foliage fix"), "RDNA 2 foliage outline fix (BWCOMPAT_KILLS_GO_ON=all).", edit_amd_foliage, "Low", "None");
-                    seg_row("s_r2sh", Tr("RDNA2 shadow fix"), "Bent cones and night shadows fix for RX 6000 GPUs.", kTriLabels, 3, edit_rdna2_shadow_idx, 240.0f, "Low", "None");
+                    seg_row("s_up", "Upscaling", "Game Default (TAAU), DLSS, FSR, or XeSS (BWCOMPAT_UPSCALER).", kUpLabels, 4, edit_up_idx, 400.0f, "High", "Moderate");
+                    combo_row("##s_upm", "Upscaling mode", "Internal render scale preset (BWCOMPAT_UPSCALER_SCALE).", kUpModeLabels, 7, edit_up_mode_idx, 250.0f, "High", "Moderate");
+                    combo_row("##s_dlssp", "DLSS model preset", "DLSS Super Resolution model preset A..M (BWCOMPAT_DLSS_PRESET).", kPresetLabels, 10, edit_dlss_preset_idx, 180.0f, "Moderate", "Low");
+                    combo_row("##s_rrp", "RR preset", "DLSS Ray Reconstruction model preset A..M (BWCOMPAT_RR_PRESET).", kPresetLabels, 10, edit_rr_preset_idx, 180.0f, "Moderate", "Moderate");
+                    combo_row("##s_i8", "DLSS INT8 mode", "Optional INT8 runtime package mode (BWCOMPAT_DLSS_INT8).", kInt8Labels, 7, edit_int8_idx, 220.0f, "Moderate", "Low");
+                    seg_row("s_i8fg", "INT8 FG engine", "Frame generator used with DLSS INT8 (BWCOMPAT_DLSS_INT8_FG_ENGINE).", kInt8FgLabels, 2, edit_int8_fg_idx, 220.0f, "Low", "Low");
+                    combo_row("##s_sh", "Sharpness", "Post-upscale sharpening amount (BWCOMPAT_SHARPENING).", kSharpLabels, 12, edit_sharp_idx, 180.0f, "None", "None");
+                    seg_row("s_shp", "Sharpener", "AMD RCAS (anti-ringing) or CAS (contrast adaptive).", kSharpenerLabels, 2, edit_sharpener_idx, 220.0f, "None", "None");
+                    seg_row("s_fg", "Frame generation", "Generated frames multiplier: Off, 2x, 3x, or 4x (BWCOMPAT_FRAME_GENERATION).", kFgLabels, 4, edit_fg_idx, 280.0f, "High", "+0.5 - 0.8 GB");
+                    seg_row("s_fgi", "Frame generation type", "Select DLSS, FSR, or XeSS frame generation (BWCOMPAT_FRAME_GENERATOR).", kFgImplLabels, 4, edit_fg_impl_idx, 360.0f, "Moderate", "Low");
+                    seg_row("s_rr", "Ray Reconstruction", "DLSS RT denoiser: Off, On, or Force On (BWCOMPAT_RR).", kRrLabels, 3, edit_rr_idx, 290.0f, "Moderate", "+0.4 GB");
+                    toggle_row("s_mrt", "Max Ray Tracing", "Raw reflection rays for Ray Reconstruction (BWCOMPAT_RR_RAW_TITLE).", edit_max_rt, "High", "+0.7 GB");
+                    seg_row("s_tex", "Texture detail", "Lower levels save VRAM on streamed textures (BWCOMPAT_TEXTURE_DETAIL).", kTexLabels, 3, edit_tex_idx, 360.0f, "Low", "-0.9 to -1.6 GB");
+                    toggle_row("s_aniso", "16x Anisotropic Filtering", "Force crisp 16x anisotropic texture filtering (BWCOMPAT_ANISO_16).", edit_aniso, "Negligible", "Minimal");
+                    toggle_row("s_frefl", "Full-Detail Reflections", "Trace RT reflections at full grid detail (BWCOMPAT_FULL_REFLECTIONS).", edit_full_refl, "Moderate", "+0.4 GB");
+                    toggle_row("s_rtfar", "Far RT Reflections", "Include distant cars and pedestrians in RT reflections (BWCOMPAT_RT_FAR_OBJECTS).", edit_rt_far, "Moderate", "+0.3 GB");
+                    toggle_row("s_slight", "Steady Indirect Light", "Keep more GI history across frames in Native mode (BWCOMPAT_STEADY_INDIRECT_LIGHT).", edit_steady_light, "Low", "Minimal");
+                    combo_row("##s_draw", "Draw distance", "Scale object, grass, and LOD distances (BWCOMPAT_DRAW_SCALE).", kDrawLabels, 6, edit_draw_idx, 180.0f, "High", "Moderate");
+                    combo_row("##s_crowd", "Pedestrian density", "Ambient pedestrian spawn density (BWCOMPAT_CROWD_DENSITY).", kDensLabels, 8, edit_crowd_idx, 180.0f, "Moderate", "Low");
+                    combo_row("##s_traf", "Traffic density", "Road and parked vehicle spawn density (BWCOMPAT_TRAFFIC_DENSITY).", kDensLabels, 8, edit_traffic_idx, 180.0f, "Moderate", "Low");
+                    seg_row("s_dof", "Depth of field", "Off disables depth-of-field blur (BWCOMPAT_DEPTH_OF_FIELD).", kTriLabels, 3, edit_dof_idx, 240.0f, "Low", "None");
+                    seg_row("s_vig", "Vignette", "Off removes darkened screen corners (BWCOMPAT_VIGNETTE).", kTriLabels, 3, edit_vig_idx, 240.0f, "None", "None");
+                    seg_row("s_avig", "Aim vignette", "Off removes vignette while aiming or driving fast (BWCOMPAT_AIM_VIGNETTE).", kTriLabels, 3, edit_aim_vig_idx, 240.0f, "None", "None");
+                    seg_row("s_dedg", "Dark edges", "Off removes composite dark edge gradient (BWCOMPAT_DARK_EDGES).", kTriLabels, 3, edit_dark_edges_idx, 240.0f, "None", "None");
+                    seg_row("s_haze", "Heat haze", "Off skips heat shimmer distortion (BWCOMPAT_HEAT_HAZE).", kTriLabels, 3, edit_haze_idx, 240.0f, "Low", "None");
+                    combo_row("##s_yel", "Yellow filter", "Strength of the warm tint (BWCOMPAT_YELLOW_FILTER).", kYelLabels, 6, edit_yel_idx, 180.0f, "None", "None");
+                    seg_row("s_fog", "Fog filter", "Native fog and smoke filter override (BWCOMPAT_FOG_FILTER).", kTriLabels, 3, edit_fog_idx, 240.0f, "Low", "None");
+                    toggle_row("s_sfix", "Sharp shadows", "High-resolution sun and nighttime local shadows (BWCOMPAT_SHADOW_FIX).", edit_shadow_fix, "Moderate", "Low");
+                    toggle_row("s_afol", "AMD foliage fix", "RDNA 2 foliage outline fix (BWCOMPAT_KILLS_GO_ON=all).", edit_amd_foliage, "Low", "None");
+                    seg_row("s_r2sh", "RDNA2 shadow fix", "Bent cones and night shadows fix for RX 6000 GPUs.", kTriLabels, 3, edit_rdna2_shadow_idx, 240.0f, "Low", "None");
                 }
                 if (show_all_search || settings_sub == SettingsSubTab::kDisplay) {
                     if (is_compat) {
-                        combo_row("##s_res", Tr("Resolution"), "Output window and backbuffer resolution (BWCOMPAT_RESOLUTION).", kResLabels, 7, edit_res_idx, 250.0f, "High", "+0.6 - 1.5 GB");
-                        seg_row("s_disp", Tr("Display mode"), "Borderless fullscreen or movable window (BWCOMPAT_DISPLAY_MODE).", kDispLabels, 3, edit_disp_idx, 320.0f, "None", "None");
-                        seg_row("s_vsync", Tr("VSync"), "Explicit presentation vertical sync (BWCOMPAT_VSYNC).", kVsyncLabels, 3, edit_vsync_idx, 240.0f, "Low", "None");
-                        seg_row("s_tear", Tr("Allow tearing"), "Variable refresh / low-latency tearing (BWCOMPAT_NO_TEARING).", kTriLabels, 3, edit_tearing_idx, 240.0f, "None", "None");
-                        int_row("##s_fcap", Tr("Frame rate limit"), "-1 leaves frame rate uncapped (BWCOMPAT_FRAME_RATE).", edit_frame_cap, -1, 1000);
-                        seg_row("s_hdr", Tr("HDR"), "SDR, HDR10, or RenoDX HDR grading (BWCOMPAT_HDR).", kHdrLabels, 3, edit_hdr_idx, 340.0f, "Low", "Low");
-                        int_row("##s_hdrpw", Tr("HUD brightness"), "0 uses default 150 nits (BWCOMPAT_HDR_PAPER_WHITE).", edit_hdr_pw, 0, 500);
-                        int_row("##s_hdrpk", Tr("Peak brightness"), "0 uses auto; display peak nits (BWCOMPAT_HDR_PEAK_NITS).", edit_hdr_peak, 0, 4000);
-                        toggle_row("s_uw", Tr("Ultrawide"), "Enable built-in ultrawide aspect ratio patch (BWCOMPAT_ULTRAWIDE).", edit_ultrawide, "Low", "Low");
-                        seg_row("s_ref", Tr("NVIDIA Reflex"), "Low-latency mode: Auto, Off, On, or Boost (BWCOMPAT_REFLEX).", kReflexLabels, 4, edit_reflex_idx, 310.0f, "Low", "None");
-                        toggle_row("s_pov", Tr("Performance overlay"), "Show in-game performance overlay at boot (BWCOMPAT_PERF_OVERLAY).", edit_perf_ov, "Negligible", "None");
-                        toggle_row("s_hban", Tr("Shader progress bar"), "Hide compiling pipelines banner (BWCOMPAT_HIDE_PIPELINE_BANNER).", edit_hide_banner, "None", "None");
+                        combo_row("##s_res", "Resolution", "Output window and backbuffer resolution (BWCOMPAT_RESOLUTION).", kResLabels, 7, edit_res_idx, 250.0f, "High", "+0.6 - 1.5 GB");
+                        seg_row("s_disp", "Display mode", "Borderless fullscreen or movable window (BWCOMPAT_DISPLAY_MODE).", kDispLabels, 3, edit_disp_idx, 320.0f, "None", "None");
+                        seg_row("s_vsync", "VSync", "Explicit presentation vertical sync (BWCOMPAT_VSYNC).", kVsyncLabels, 3, edit_vsync_idx, 240.0f, "Low", "None");
+                        seg_row("s_tear", "Allow tearing", "Variable refresh / low-latency tearing (BWCOMPAT_NO_TEARING).", kTriLabels, 3, edit_tearing_idx, 240.0f, "None", "None");
+                        int_row("##s_fcap", "Frame rate limit", "-1 leaves frame rate uncapped (BWCOMPAT_FRAME_RATE).", edit_frame_cap, -1, 1000);
+                        seg_row("s_hdr", "HDR", "SDR, HDR10, or RenoDX HDR grading (BWCOMPAT_HDR).", kHdrLabels, 3, edit_hdr_idx, 340.0f, "Low", "Low");
+                        int_row("##s_hdrpw", "HUD brightness", "0 uses default 150 nits (BWCOMPAT_HDR_PAPER_WHITE).", edit_hdr_pw, 0, 500);
+                        int_row("##s_hdrpk", "Peak brightness", "0 uses auto; display peak nits (BWCOMPAT_HDR_PEAK_NITS).", edit_hdr_peak, 0, 4000);
+                        toggle_row("s_uw", "Ultrawide", "Enable built-in ultrawide aspect ratio patch (BWCOMPAT_ULTRAWIDE).", edit_ultrawide, "Low", "Low");
+                        seg_row("s_ref", "NVIDIA Reflex", "Low-latency mode: Auto, Off, On, or Boost (BWCOMPAT_REFLEX).", kReflexLabels, 4, edit_reflex_idx, 310.0f, "Low", "None");
+                        toggle_row("s_pov", "Performance overlay", "Show in-game performance overlay at boot (BWCOMPAT_PERF_OVERLAY).", edit_perf_ov, "Negligible", "None");
+                        toggle_row("s_hban", "Shader progress bar", "Hide compiling pipelines banner (BWCOMPAT_HIDE_PIPELINE_BANNER).", edit_hide_banner, "None", "None");
                     } else {
                         const char* bs[] = {"D3D12", "Vulkan"};
                         seg_row("s_gpu", "Core GPU Backend", "Select D3D12 or Vulkan for Blackwall Core.", bs, 2, edit_gpu_idx, 230.0f);
-                        int_row("##s_fcap", Tr("Frame rate limit"), "-1 leaves frame rate uncapped (BLACKWALL_FCAP).", edit_frame_cap, -1, 1000);
+                        int_row("##s_fcap", "Frame rate limit", "-1 leaves frame rate uncapped (BLACKWALL_FCAP).", edit_frame_cap, -1, 1000);
                     }
                 }
                 if (is_compat && (show_all_search || settings_sub == SettingsSubTab::kControls)) {
-                    seg_row("s_mnk", Tr("Mouse & keyboard"), "Off leaves input to controllers alone (BWCOMPAT_MNK).", kTriLabels, 3, edit_mnk_idx, 240.0f, "None", "None");
-                    seg_row("s_hp", Tr("Audio output"), "Auto, Headphones, or Speakers spatial mode (BWCOMPAT_AUDIO_HEADPHONES).", kHpLabels, 3, edit_hp_idx, 330.0f, "None", "None");
-                    seg_row("s_hap", Tr("DualSense haptics"), "Toggle DualSense haptic feedback (BWCOMPAT_DS_HAPTICS).", kTriLabels, 3, edit_haptics_idx, 240.0f, "None", "None");
-                    seg_row("s_trg", Tr("Adaptive triggers"), "Toggle DualSense adaptive triggers (BWCOMPAT_DS_TRIGGERS).", kTriLabels, 3, edit_triggers_idx, 240.0f, "None", "None");
-                    seg_row("s_tp", Tr("DualSense touchpad"), "Toggle DualSense touchpad input (BWCOMPAT_DS_TOUCHPAD).", kTriLabels, 3, edit_touchpad_idx, 240.0f, "None", "None");
-                    combo_row("##s_dspk", Tr("DualSense speaker"), "What plays on the controller speaker (BWCOMPAT_DS_SPEAKER).", kSpeakerLabels, 4, edit_ds_speaker_idx, 220.0f, "None", "None");
-                    seg_row("s_dsl", Tr("DualSense lightbar"), "Controller lightbar mode (BWCOMPAT_DS_LIGHTBAR).", kLedLabels, 3, edit_ds_lightbar_idx, 270.0f, "None", "None");
-                    seg_row("s_dsf", Tr("DualSense PS5 feel"), "PS5-style rumble curve and R2 feel (BWCOMPAT_DS_PS5_FEEL).", kTriLabels, 3, edit_ds_feel_idx, 240.0f, "None", "None");
-                    seg_row("s_xled", Tr("Xbox controller LED"), "Xbox controller LED mode (BWCOMPAT_XBOX_LED).", kLedLabels, 3, edit_xbox_led_idx, 270.0f, "None", "None");
-                    seg_row("s_xtrg", Tr("Xbox impulse triggers"), "Off disables trigger motors only (BWCOMPAT_IMPULSE_TRIGGERS).", kTriLabels, 3, edit_xbox_trig_idx, 240.0f, "None", "None");
+                    seg_row("s_mnk", "Mouse & keyboard", "Off leaves input to controllers alone (BWCOMPAT_MNK).", kTriLabels, 3, edit_mnk_idx, 240.0f, "None", "None");
+                    seg_row("s_hp", "Audio output", "Auto, Headphones, or Speakers spatial mode (BWCOMPAT_AUDIO_HEADPHONES).", kHpLabels, 3, edit_hp_idx, 330.0f, "None", "None");
+                    seg_row("s_hap", "DualSense haptics", "Toggle DualSense haptic feedback (BWCOMPAT_DS_HAPTICS).", kTriLabels, 3, edit_haptics_idx, 240.0f, "None", "None");
+                    seg_row("s_trg", "Adaptive triggers", "Toggle DualSense adaptive triggers (BWCOMPAT_DS_TRIGGERS).", kTriLabels, 3, edit_triggers_idx, 240.0f, "None", "None");
+                    seg_row("s_tp", "DualSense touchpad", "Toggle DualSense touchpad input (BWCOMPAT_DS_TOUCHPAD).", kTriLabels, 3, edit_touchpad_idx, 240.0f, "None", "None");
+                    combo_row("##s_dspk", "DualSense speaker", "What plays on the controller speaker (BWCOMPAT_DS_SPEAKER).", kSpeakerLabels, 4, edit_ds_speaker_idx, 220.0f, "None", "None");
+                    seg_row("s_dsl", "DualSense lightbar", "Controller lightbar mode (BWCOMPAT_DS_LIGHTBAR).", kLedLabels, 3, edit_ds_lightbar_idx, 270.0f, "None", "None");
+                    seg_row("s_dsf", "DualSense PS5 feel", "PS5-style rumble curve and R2 feel (BWCOMPAT_DS_PS5_FEEL).", kTriLabels, 3, edit_ds_feel_idx, 240.0f, "None", "None");
+                    seg_row("s_xled", "Xbox controller LED", "Xbox controller LED mode (BWCOMPAT_XBOX_LED).", kLedLabels, 3, edit_xbox_led_idx, 270.0f, "None", "None");
+                    seg_row("s_xtrg", "Xbox impulse triggers", "Off disables trigger motors only (BWCOMPAT_IMPULSE_TRIGGERS).", kTriLabels, 3, edit_xbox_trig_idx, 240.0f, "None", "None");
                 }
                 if (is_compat && (show_all_search || settings_sub == SettingsSubTab::kGame)) {
                     const char* rs[] = {"Auto", "Translated", "Native"};
                     seg_row("s_cr", "Compatibility Mode", "Auto, Translated (classic), or Native PC runtime (BWCOMPAT_ENGINE).", rs, 3, edit_compat_renderer_idx, 330.0f, "High", "Moderate");
-                    combo_row("##s_lang", Tr("Game language"), "Override the game locale (BWCOMPAT_GAME_LANGUAGE).", kLangLabels, 14, edit_lang_idx, 230.0f, "None", "None");
-                    seg_row("s_skipi", Tr("Skip intro"), "Skip startup logo videos (BWCOMPAT_SKIP_INTRO).", kTriLabels, 3, edit_skip_intro_idx, 240.0f, "None", "None");
-                    seg_row("s_fasts", Tr("Fast startup"), "Enable faster title startup path (BWCOMPAT_FAST_STARTUP).", kTriLabels, 3, edit_fast_startup_idx, 240.0f, "None", "None");
-                    toggle_row("s_fp", Tr("First-person camera"), "Start in first-person camera mode (BWCOMPAT_FIRST_PERSON).", edit_fp, "None", "None");
-                    seg_row("s_rain", Tr("Rain fix"), "Override launcher rain rendering fix (BWCOMPAT_RAIN_FIX).", kTriLabels, 3, edit_rain_idx, 240.0f, "Low", "None");
-                    seg_row("s_wfix", Tr("Weather fix"), "Enable or disable dynamic weather fix (BWCOMPAT_WEATHER_FIX).", kTriLabels, 3, edit_weather_idx, 240.0f, "Low", "None");
-                    seg_row("s_ach", Tr("Achievements"), "Track unlocked achievements locally (BWCOMPAT_ACHIEVEMENTS).", kTriLabels, 3, edit_ach_idx, 240.0f, "None", "None");
-                    seg_row("s_acht", Tr("Achievement toasts"), "Show popup notice when unlocking (BWCOMPAT_ACHIEVEMENT_TOASTS).", kTriLabels, 3, edit_ach_toast_idx, 240.0f, "None", "None");
+                    combo_row("##s_lang", "Game language", "Override the game locale (BWCOMPAT_GAME_LANGUAGE).", kLangLabels, 14, edit_lang_idx, 230.0f, "None", "None");
+                    seg_row("s_skipi", "Skip intro", "Skip startup logo videos (BWCOMPAT_SKIP_INTRO).", kTriLabels, 3, edit_skip_intro_idx, 240.0f, "None", "None");
+                    seg_row("s_fasts", "Fast startup", "Enable faster title startup path (BWCOMPAT_FAST_STARTUP).", kTriLabels, 3, edit_fast_startup_idx, 240.0f, "None", "None");
+                    toggle_row("s_fp", "First-person camera", "Start in first-person camera mode (BWCOMPAT_FIRST_PERSON).", edit_fp, "None", "None");
+                    seg_row("s_rain", "Rain fix", "Override launcher rain rendering fix (BWCOMPAT_RAIN_FIX).", kTriLabels, 3, edit_rain_idx, 240.0f, "Low", "None");
+                    seg_row("s_wfix", "Weather fix", "Enable or disable dynamic weather fix (BWCOMPAT_WEATHER_FIX).", kTriLabels, 3, edit_weather_idx, 240.0f, "Low", "None");
+                    seg_row("s_ach", "Achievements", "Track unlocked achievements locally (BWCOMPAT_ACHIEVEMENTS).", kTriLabels, 3, edit_ach_idx, 240.0f, "None", "None");
+                    seg_row("s_acht", "Achievement toasts", "Show popup notice when unlocking (BWCOMPAT_ACHIEVEMENT_TOASTS).", kTriLabels, 3, edit_ach_toast_idx, 240.0f, "None", "None");
                 }
                 if (show_all_search || settings_sub == SettingsSubTab::kLauncher) {
-                    if (matches_search(Tr("Language"), "Launcher interface language (applies immediately).")) {
+                    if (matches_search("Language", "Launcher interface language (16 languages + Auto).")) {
                         std::vector<const char*> loc_names;
                         loc_names.reserve(kLocales.size());
                         for (const auto& l : kLocales) loc_names.push_back(l.display_name);
-                        if (combo_row("##s_uilang", Tr("Language"), "Launcher interface language (16 languages + Auto).",
+                        if (combo_row("##s_uilang", "Language", "Launcher interface language (16 languages + Auto).",
                                       loc_names.data(), static_cast<int>(loc_names.size()), edit_lang_ui_idx, 270.0f, "None", "None")) {
                             const char* code = kLocales[std::clamp(edit_lang_ui_idx, 0, static_cast<int>(kLocales.size()) - 1)].code;
                             lilith::i18n::SetLanguage(code);
@@ -2727,13 +2773,13 @@ int main(int argc, char** argv) {
                             save_candidate(std::move(cand), "Language updated");
                         }
                     }
-                    if (matches_search(Tr("Profile folder"), cfg.data_root.c_str())) {
+                    if (matches_search("Profile folder", cfg.data_root.c_str())) {
                         DrawSettingRowHeader(Tr("Profile folder"),
-                                             cfg.data_root.empty() ? "Not configured yet." : cfg.data_root.c_str(),
+                                             cfg.data_root.empty() ? Tr("Not configured yet.") : cfg.data_root.c_str(),
                                              row_w, fonts, s);
                         ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
                         const bool using_portable_dir = (!cfg.data_root.empty() && cfg.data_root == portable_data_dir.string());
-                        if (DrawGhostPillButton("s_prof_port", "Use Launcher Folder", ImVec2(228.0f * s, 40.0f * s), using_portable_dir, s, fonts.small)) {
+                        if (DrawGhostPillButton("s_prof_port", Tr("Use Launcher Folder"), ImVec2(228.0f * s, 40.0f * s), using_portable_dir, s, fonts.small)) {
                             std::string perr;
                             if (!apply_profile_location(0, "", perr)) {
                                 inline_error_banner = perr;
@@ -2741,22 +2787,22 @@ int main(int argc, char** argv) {
                             }
                         }
                         ImGui::SameLine(0.0f, 10.0f * s);
-                        if (DrawGhostPillButton("s_prof_setup", "Change Folder...", ImVec2(190.0f * s, 40.0f * s), false, s, fonts.small)) {
+                        if (DrawGhostPillButton("s_prof_setup", Tr("Change Folder..."), ImVec2(190.0f * s, 40.0f * s), false, s, fonts.small)) {
                             setup_error.clear();
                             setup_from_settings = true;
                             show_engine_picker = false;
                             show_setup_screen = true;
                         }
                         ImGui::SameLine(0.0f, 10.0f * s);
-                        if (DrawGhostPillButton("s_prof_imp", "Import...", ImVec2(138.0f * s, 40.0f * s), false, s, fonts.small)) {
+                        if (DrawGhostPillButton("s_prof_imp", Tr("Import..."), ImVec2(138.0f * s, 40.0f * s), false, s, fonts.small)) {
                             SDL_ShowOpenFolderDialog(OnFolderDialogResult, &import_dialog, window, nullptr, false);
                         }
                         ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
                         DrawHairlineDivider(row_w, s);
                     }
-                    if (matches_search(Tr("Game folder"), cfg.package_dir.c_str())) {
+                    if (matches_search("Game folder", cfg.package_dir.c_str())) {
                         float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                        begin_row(Tr("Game folder"), cfg.package_dir.empty() ? "No package selected yet." : cfg.package_dir.c_str(), 154.0f * s, 40.0f * s, cx, cy, ny);
+                        begin_row("Game folder", cfg.package_dir.empty() ? "No package selected yet." : cfg.package_dir.c_str(), 154.0f * s, 40.0f * s, cx, cy, ny);
                         ImGui::SetCursorPos(ImVec2(cx, cy));
                         if (DrawGhostPillButton("s_browse", Tr("Browse..."), ImVec2(154.0f * s, 40.0f * s), false, s, fonts.small)) {
                             SDL_ShowOpenFolderDialog(OnFolderDialogResult, &folder_dialog, window,
@@ -2766,15 +2812,15 @@ int main(int argc, char** argv) {
                         DrawHairlineDivider(row_w, s);
                     }
                     if (is_compat && matches_search("Compatibility Title Exe", edit_compat_exe)) {
-                        DrawSettingRowHeader("Compatibility Title Exe", "Direct path to the game executable for bwcompat run.", row_w, fonts, s);
+                        DrawSettingRowHeader(Tr("Compatibility Title Exe"), Tr("Direct path to the game executable for bwcompat run."), row_w, fonts, s);
                         ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
                         ImGui::SetNextItemWidth(row_w);
                         ImGui::InputText("##s_cexe", edit_compat_exe, sizeof(edit_compat_exe));
                         ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
                         DrawHairlineDivider(row_w, s);
                     }
-                    if (!is_compat && matches_search("Save Root", edit_save_root)) {
-                        DrawSettingRowHeader("Save Root (optional)", "Override default save folder location (BLACKWALL_SAVE_ROOT).", row_w, fonts, s);
+                    if (!is_compat && matches_search("Save Root (optional)", edit_save_root)) {
+                        DrawSettingRowHeader(Tr("Save Root (optional)"), Tr("Override default save folder location (BLACKWALL_SAVE_ROOT)."), row_w, fonts, s);
                         ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
                         ImGui::SetNextItemWidth(row_w);
                         ImGui::InputText("##s_save", edit_save_root, sizeof(edit_save_root));
@@ -2783,9 +2829,9 @@ int main(int argc, char** argv) {
                     }
                     if (matches_search("Engines", "Switch between Blackwall Core and Compatibility.")) {
                         float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                        begin_row(Tr("Engines"), is_compat ? "Active: Blackwall Compatibility" : "Active: Blackwall Core", 170.0f * s, 40.0f * s, cx, cy, ny);
+                        begin_row("Engines", is_compat ? "Active: Blackwall Compatibility" : "Active: Blackwall Core", 170.0f * s, 40.0f * s, cx, cy, ny);
                         ImGui::SetCursorPos(ImVec2(cx, cy));
-                        if (DrawGhostPillButton("s_eng_jump", "Switch Engine", ImVec2(170.0f * s, 40.0f * s), false, s, fonts.small)) {
+                        if (DrawGhostPillButton("s_eng_jump", Tr("Switch Engine"), ImVec2(170.0f * s, 40.0f * s), false, s, fonts.small)) {
                             active_tab = TopTab::kEngines;
                         }
                         ImGui::SetCursorPos(ImVec2(0.0f, ny));
@@ -2793,18 +2839,18 @@ int main(int argc, char** argv) {
                     }
                 }
                 if (show_all_search || settings_sub == SettingsSubTab::kAdvanced) {
-                    int_row("##s_pw", Tr("Pipeline workers"), "0 chooses an automatic thread count.", edit_pipeline_workers, 0, 128);
+                    int_row("##s_pw", "Pipeline workers", "0 chooses an automatic thread count.", edit_pipeline_workers, 0, 128);
                     if (is_compat) {
-                        seg_row("s_async", Tr("Async compute"), "Run compute work asynchronously where supported (BWCOMPAT_ASYNC_COMPUTE).", kTriLabels, 3, edit_async_idx, 240.0f, "Moderate", "None");
-                        toggle_row("s_lp", Tr("Large pages"), "Request OS large pages for guest memory (BWCOMPAT_LARGE_PAGES).", edit_large_pages, "Low", "None");
-                        int_row("##s_cachegb", Tr("Shader cache limit (GB)"), "0 disables limit (BWCOMPAT_CACHE_MAX_GB).", edit_cache_gb, 0, 200);
-                        int_row("##s_strb", Tr("Stream budget (MB)"), "0 uses console default (--stream-budget).", edit_stream_mb, 0, 65536);
-                        int_row("##s_cardb", Tr("Card budget (MB)"), "0 uses system VRAM (--card-budget).", edit_card_mb, 0, 65536);
-                        int_row("##s_kmips", Tr("Kept mips (MB)"), "0 uses runtime default (BWCOMPAT_KEPT_MIPS_MB).", edit_kept_mips, 0, 16384);
-                        int_row("##s_dsgb", Tr("DirectStorage cache (GB)"), "0 uses default (BWCOMPAT_DSTORAGE_CACHE_GB).", edit_dstorage_gb, 0, 200);
+                        seg_row("s_async", "Async compute", "Run compute work asynchronously where supported (BWCOMPAT_ASYNC_COMPUTE).", kTriLabels, 3, edit_async_idx, 240.0f, "Moderate", "None");
+                        toggle_row("s_lp", "Large pages", "Request OS large pages for guest memory (BWCOMPAT_LARGE_PAGES).", edit_large_pages, "Low", "None");
+                        int_row("##s_cachegb", "Shader cache limit (GB)", "0 disables limit (BWCOMPAT_CACHE_MAX_GB).", edit_cache_gb, 0, 200);
+                        int_row("##s_strb", "Stream budget (MB)", "0 uses console default (--stream-budget).", edit_stream_mb, 0, 65536);
+                        int_row("##s_cardb", "Card budget (MB)", "0 uses system VRAM (--card-budget).", edit_card_mb, 0, 65536);
+                        int_row("##s_kmips", "Kept mips (MB)", "0 uses runtime default (BWCOMPAT_KEPT_MIPS_MB).", edit_kept_mips, 0, 16384);
+                        int_row("##s_dsgb", "DirectStorage cache (GB)", "0 uses default (BWCOMPAT_DSTORAGE_CACHE_GB).", edit_dstorage_gb, 0, 200);
                     } else {
-                        toggle_row("s_sm", Tr("Safe Mode"), "Launch with conservative runtime settings.", cfg.safe_mode);
-                        toggle_row("s_asr", Tr("Auto-Retry Safe Mode"), "Automatically retry once in Safe Mode after a crash exit.", cfg.auto_safe_mode_retry);
+                        toggle_row("s_sm", "Safe Mode", "Launch with conservative runtime settings.", cfg.safe_mode);
+                        toggle_row("s_asr", "Auto-Retry Safe Mode", "Automatically retry once in Safe Mode after a crash exit.", cfg.auto_safe_mode_retry);
                     }
                 }
 
@@ -2842,24 +2888,24 @@ int main(int argc, char** argv) {
                 ImGui::EndChild();
                 ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
 
-                ImGui::BeginChild("InspCard", ImVec2(right_w, 198.0f * s), ImGuiChildFlags_Borders);
+                ImGui::BeginChild("InspCard", ImVec2(right_w, 214.0f * s), ImGuiChildFlags_Borders);
                 ImGui::SetCursorPos(ImVec2(20.0f * s, 14.0f * s));
                 ImGui::BeginGroup();
                 ImGui::PushFont(fonts.title);
-                ImGui::TextColored(Rgba(kColWhite), "%s", insp_title.c_str());
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr(insp_title.c_str()));
                 ImGui::PopFont();
                 ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
                 ImGui::PushFont(fonts.small);
                 ImGui::PushTextWrapPos(right_w - 22.0f * s);
-                ImGui::TextColored(Rgba(kColTextSub), "%s", insp_desc.c_str());
+                ImGui::TextColored(Rgba(kColTextSub), "%s", Tr(insp_desc.c_str()));
                 ImGui::PopTextWrapPos();
                 ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
-                ImGui::TextColored(Rgba(kColTextMuted), "FPS impact");
+                ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("FPS impact"));
                 ImGui::SameLine(right_w - 138.0f * s);
-                ImGui::TextColored(Rgba(kColWhite), "%s", insp_fps.c_str());
-                ImGui::TextColored(Rgba(kColTextMuted), "VRAM usage");
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr(insp_fps.c_str()));
+                ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("VRAM usage"));
                 ImGui::SameLine(right_w - 138.0f * s);
-                ImGui::TextColored(Rgba(kColWhite), "%s", insp_vram.c_str());
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr(insp_vram.c_str()));
                 ImGui::PopFont();
                 ImGui::EndGroup();
                 ImGui::EndChild();
@@ -2889,10 +2935,21 @@ int main(int argc, char** argv) {
                     ImGui::PopFont();
                     ImGui::Separator();
                     ImGui::PushFont(fonts.small);
-                    ImGui::Text("Console: %s  |  Mode: %s  |  Res: %s", cfg.compat_console.c_str(), cfg.compat_renderer.c_str(), cfg.compat_resolution.c_str());
-                    ImGui::Text("Upscaler: %s (%s)  |  DLSS: %s", cfg.compat_upscaler.c_str(), cfg.compat_upscaler_mode.c_str(), cfg.compat_dlss_preset.c_str());
-                    ImGui::Text("FG: %s  |  RR: %s  |  Max RT: %s", cfg.compat_frame_generation.c_str(), cfg.compat_ray_reconstruction.c_str(), cfg.compat_max_rt ? "on" : "off");
-                    ImGui::Text("HDR: %s  |  Frame cap: %d", cfg.compat_hdr.c_str(), cfg.frame_cap);
+                    ImGui::Text("%s: %s  |  %s: %s  |  %s: %s",
+                                Tr("Console"), cfg.compat_console.c_str(),
+                                Tr("Mode"), tr_renderer_label(cfg.compat_renderer),
+                                Tr("Resolution"), cfg.compat_resolution == "auto" ? Tr("Auto") : cfg.compat_resolution.c_str());
+                    ImGui::Text("%s: %s (%s)  |  DLSS: %s",
+                                Tr("Upscaling"), tr_upscaler_label(cfg.compat_upscaler).c_str(),
+                                tr_upscaler_mode_label(cfg.compat_upscaler_mode).c_str(),
+                                cfg.compat_dlss_preset.c_str());
+                    ImGui::Text("FG: %s  |  RR: %s  |  Max RT: %s",
+                                cfg.compat_frame_generation == "off" ? Tr("Off") : cfg.compat_frame_generation.c_str(),
+                                cfg.compat_ray_reconstruction == "off" ? Tr("Off") : (cfg.compat_ray_reconstruction == "force on" ? Tr("Force On") : Tr("On")),
+                                cfg.compat_max_rt ? Tr("On") : Tr("Off"));
+                    ImGui::Text("HDR: %s  |  %s: %d",
+                                cfg.compat_hdr == "off" ? Tr("Off") : cfg.compat_hdr.c_str(),
+                                Tr("Frame rate limit"), cfg.frame_cap);
                     ImGui::PopFont();
                     ImGui::EndPopup();
                 }
@@ -2989,38 +3046,39 @@ int main(int argc, char** argv) {
                 ImGui::EndGroup();
             } else if (active_tab == TopTab::kSaves) {
                 ImGui::PushFont(fonts.page);
-                ImGui::TextColored(Rgba(kColWhite), "Saves");
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Saves"));
                 ImGui::PopFont();
                 const std::filesystem::path saves_dir = is_compat
                     ? (profile_dir / "data")
                     : (cfg.save_root.empty() ? (profile_dir / "saves") : std::filesystem::path(cfg.save_root));
                 const std::filesystem::path backups_dir = profile_dir / "save-backups";
                 ImGui::PushFont(fonts.small);
-                ImGui::TextColored(Rgba(kColTextMuted), "Isolated save folder for %s: %s",
+                ImGui::TextColored(Rgba(kColTextMuted), "%s (%s): %s",
+                                   Tr("Isolated save folder"),
                                    is_compat ? "Blackwall Compatibility" : "Blackwall Core",
                                    saves_dir.string().c_str());
                 ImGui::PopFont();
                 ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
-                if (DrawGhostPillButton("sv_open", "Open Saves Folder", ImVec2(204.0f * s, 40.0f * s), false, s, fonts.small)) {
+                if (DrawGhostPillButton("sv_open", Tr("Open Saves Folder"), ImVec2(224.0f * s, 40.0f * s), false, s, fonts.small)) {
                     OpenDirectoryInExplorer(saves_dir);
                 }
                 ImGui::SameLine(0.0f, 10.0f * s);
-                if (DrawGhostPillButton("sv_bkp", "Backup Saves Now", ImVec2(204.0f * s, 40.0f * s), true, s, fonts.small)) {
+                if (DrawGhostPillButton("sv_bkp", Tr("Backup Saves Now"), ImVec2(224.0f * s, 40.0f * s), true, s, fonts.small)) {
                     std::filesystem::path out_bkp;
                     std::string berr;
                     if (BackupSavesFolder(saves_dir, backups_dir, out_bkp, berr)) {
-                        saves_status_text = "Backup created: " + out_bkp.filename().string();
+                        saves_status_text = std::string(Tr("Backup created")) + ": " + out_bkp.filename().string();
                         saves_status_col = kColOk;
                         log_buffer.Push(lilith::LogSignal::kPass, "saves", saves_status_text);
-                        show_toast("Saves backed up", kColOk);
+                        show_toast(Tr("Saves backed up"), kColOk);
                     } else {
                         saves_status_text = berr;
                         saves_status_col = kColWarn;
-                        show_toast("Backup skipped", kColWarn);
+                        show_toast(Tr("Backup skipped"), kColWarn);
                     }
                 }
                 ImGui::SameLine(0.0f, 10.0f * s);
-                if (DrawGhostPillButton("sv_imp", "Import Saves & Profiles...", ImVec2(246.0f * s, 40.0f * s), false, s, fonts.small)) {
+                if (DrawGhostPillButton("sv_imp", Tr("Import Saves & Profiles..."), ImVec2(264.0f * s, 40.0f * s), false, s, fonts.small)) {
                     SDL_ShowOpenFolderDialog(OnFolderDialogResult, &import_dialog, window, nullptr, false);
                 }
                 if (!saves_status_text.empty()) {
@@ -3037,7 +3095,7 @@ int main(int argc, char** argv) {
                 if (items.empty()) {
                     ImGui::SetCursorPos(ImVec2(22.0f * s, 22.0f * s));
                     ImGui::PushFont(fonts.body);
-                    ImGui::TextColored(Rgba(kColTextMuted), "No save files found in this profile folder yet.");
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("No save files found in this profile folder yet."));
                     ImGui::PopFont();
                 } else {
                     ImGui::PushFont(fonts.mono);
@@ -3056,34 +3114,34 @@ int main(int argc, char** argv) {
                 ImGui::PopStyleColor();
             } else if (active_tab == TopTab::kMods) {
                 ImGui::PushFont(fonts.page);
-                ImGui::TextColored(Rgba(kColWhite), "Mods");
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Mods"));
                 ImGui::PopFont();
                 const std::filesystem::path default_mods_dir = profile_dir / "mods";
                 const std::filesystem::path active_mods_dir =
                     (is_compat && !cfg.compat_mods_dir.empty()) ? std::filesystem::path(cfg.compat_mods_dir) : default_mods_dir;
                 ImGui::PushFont(fonts.small);
-                ImGui::TextColored(Rgba(kColTextMuted),
-                                   is_compat ? "Extra mods directory passed via BWCOMPAT_MODS_DIR (searched before built-in mods)."
-                                             : "Mods are currently supported by Blackwall Compatibility.");
+                ImGui::TextColored(Rgba(kColTextMuted), "%s",
+                                   is_compat ? Tr("Extra mods directory passed via BWCOMPAT_MODS_DIR (searched before built-in mods).")
+                                             : Tr("Mods are currently supported by Blackwall Compatibility."));
                 ImGui::PopFont();
                 ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
                 ImGui::PushFont(fonts.body);
-                ImGui::SetNextItemWidth(cw - 456.0f * s);
+                ImGui::SetNextItemWidth(cw - 472.0f * s);
                 ImGui::InputText("##mods_dir_in", edit_mods_dir, sizeof(edit_mods_dir));
                 ImGui::PopFont();
                 ImGui::SameLine(0.0f, 10.0f * s);
-                if (DrawGhostPillButton("md_brw", "Browse...", ImVec2(126.0f * s, 38.0f * s), false, s, fonts.small)) {
+                if (DrawGhostPillButton("md_brw", Tr("Browse..."), ImVec2(132.0f * s, 38.0f * s), false, s, fonts.small)) {
                     SDL_ShowOpenFolderDialog(OnFolderDialogResult, &mods_dialog, window,
                                              active_mods_dir.string().c_str(), false);
                 }
                 ImGui::SameLine(0.0f, 10.0f * s);
-                if (DrawGhostPillButton("md_sav", "Save", ImVec2(96.0f * s, 38.0f * s), true, s, fonts.small)) {
+                if (DrawGhostPillButton("md_sav", Tr("Save"), ImVec2(104.0f * s, 38.0f * s), true, s, fonts.small)) {
                     lilith::LauncherConfig cand = cfg;
                     cand.compat_mods_dir = edit_mods_dir;
                     save_candidate(std::move(cand), "Mods folder saved");
                 }
                 ImGui::SameLine(0.0f, 10.0f * s);
-                if (DrawGhostPillButton("md_opn", "Open Mods Folder", ImVec2(194.0f * s, 38.0f * s), false, s, fonts.small)) {
+                if (DrawGhostPillButton("md_opn", Tr("Open Mods Folder"), ImVec2(198.0f * s, 38.0f * s), false, s, fonts.small)) {
                     OpenDirectoryInExplorer(active_mods_dir);
                 }
                 ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
@@ -3094,7 +3152,7 @@ int main(int argc, char** argv) {
                 if (mods.empty()) {
                     ImGui::SetCursorPos(ImVec2(22.0f * s, 22.0f * s));
                     ImGui::PushFont(fonts.body);
-                    ImGui::TextColored(Rgba(kColTextMuted), "No mods found in: %s", active_mods_dir.string().c_str());
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s: %s", Tr("No mods found in"), active_mods_dir.string().c_str());
                     ImGui::PopFont();
                 } else {
                     ImGui::PushFont(fonts.mono);
@@ -3113,10 +3171,10 @@ int main(int argc, char** argv) {
                 ImGui::PopStyleColor();
             } else if (active_tab == TopTab::kEngines) {
                 ImGui::PushFont(fonts.page);
-                ImGui::TextColored(Rgba(kColWhite), "Engines");
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Engines"));
                 ImGui::PopFont();
-                ImGui::TextColored(Rgba(kColTextMuted),
-                                   "Switch between Blackwall Core and Blackwall Compatibility. Saves, shader cache, and logs stay isolated per engine.");
+                ImGui::TextColored(Rgba(kColTextMuted), "%s",
+                                   Tr("Switch between Blackwall Core and Blackwall Compatibility. Saves, shader cache, and logs stay isolated per engine."));
                 ImGui::Dummy(ImVec2(0.0f, 20.0f * s));
 
                 const float gap = 22.0f * s;
@@ -3132,8 +3190,8 @@ int main(int argc, char** argv) {
                     ImDrawList* cdl = ImGui::GetWindowDrawList();
                     const ImVec2 cp = ImGui::GetWindowPos();
                     DrawChip(cdl, ImVec2(cp.x + 24.0f * s, cp.y + 22.0f * s),
-                             active ? "ACTIVE" : sub, active ? kColCrimsonHot : kColInfo, fonts.small, s);
-                    const char* inst_txt = installed ? "INSTALLED" : "MISSING";
+                             active ? Tr("ACTIVE") : sub, active ? kColCrimsonHot : kColInfo, fonts.small, s);
+                    const char* inst_txt = installed ? Tr("INSTALLED") : Tr("MISSING");
                     ImGui::PushFont(fonts.small);
                     const float inst_w = ImGui::CalcTextSize(inst_txt).x + 20.0f * s;
                     ImGui::PopFont();
@@ -3151,9 +3209,9 @@ int main(int argc, char** argv) {
                     ImGui::SetCursorPos(ImVec2(24.0f * s, ech - 62.0f * s));
                     ImGui::BeginDisabled(is_running);
                     if (active) {
-                        DrawGhostPillButton(idx == 0 ? "ec_act0" : "ec_act1", "Selected",
+                        DrawGhostPillButton(idx == 0 ? "ec_act0" : "ec_act1", Tr("Selected"),
                                             ImVec2(152.0f * s, 42.0f * s), true, s, fonts.small);
-                    } else if (DrawBigPlayButton(idx == 0 ? "ec_use0" : "ec_use1", "Use Engine",
+                    } else if (DrawBigPlayButton(idx == 0 ? "ec_use0" : "ec_use1", Tr("Use Engine"),
                                                  ImVec2(176.0f * s, 42.0f * s), false, fonts.small, s, false, false)) {
                         apply_engine(idx);
                     }
@@ -3166,29 +3224,29 @@ int main(int argc, char** argv) {
                     ImGui::PopStyleColor(2);
                 };
 
-                ecard(0, "Blackwall Core", "PRIMARY",
-                      "Original C++20 title runner with D3D12 / Vulkan backends, doctor diagnostics, and pipeline warm-up.",
+                ecard(0, "Blackwall Core", Tr("PRIMARY"),
+                      Tr("Original C++20 title runner with D3D12 / Vulkan backends, doctor diagnostics, and pipeline warm-up."),
                       "blackwall.exe");
                 ImGui::SameLine(0.0f, gap);
-                ecard(1, "Blackwall Compatibility", "SECOND ENGINE",
-                      "Windows D3D12 compatibility runtime with translated and native paths, F1 overlay, and isolated shader cache.",
+                ecard(1, "Blackwall Compatibility", Tr("SECOND ENGINE"),
+                      Tr("Windows D3D12 compatibility runtime with translated and native paths, F1 overlay, and isolated shader cache."),
                       "bwcompat.exe");
 
                 ImGui::Dummy(ImVec2(0.0f, 22.0f * s));
                 DrawHairlineDivider(cw, s);
                 ImGui::PushFont(fonts.mono);
-                ImGui::TextColored(Rgba(kColTextMuted), "Active profile folder: %s", profile_dir.string().c_str());
-                ImGui::TextColored(Rgba(kColTextMuted), "Active runner binary : %s",
-                                   cfg.runner_path.empty() ? "(not found)" : cfg.runner_path.c_str());
+                ImGui::TextColored(Rgba(kColTextMuted), "%s: %s", Tr("Active profile folder"), profile_dir.string().c_str());
+                ImGui::TextColored(Rgba(kColTextMuted), "%s: %s", Tr("Active runner binary"),
+                                   cfg.runner_path.empty() ? Tr("(not found)") : cfg.runner_path.c_str());
                 ImGui::PopFont();
             } else if (active_tab == TopTab::kSystem) {
                 ImGui::PushFont(fonts.page);
-                ImGui::TextColored(Rgba(kColWhite), "System");
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("System"));
                 ImGui::PopFont();
                 ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
-                const char* ssubs[] = {"Health", "Console"};
+                const char* ssubs[] = {Tr("Health"), Tr("Console")};
                 sys_sub = static_cast<SystemSubTab>(DrawSegmentedControl("sys_sub", ssubs, 2, static_cast<int>(sys_sub),
-                                                                         260.0f * s, 42.0f * s, s, fonts.body_bold));
+                                                                         280.0f * s, 42.0f * s, s, fonts.body_bold));
                 ImGui::Dummy(ImVec2(0.0f, 18.0f * s));
 
                 if (sys_sub == SystemSubTab::kHealth) {
@@ -3198,18 +3256,18 @@ int main(int argc, char** argv) {
                         ImGui::PushFont(fonts.body_bold);
                         ImGui::TextColored(Rgba(kColWhite), "%s", label);
                         ImGui::PopFont();
-                        ImGui::SetCursorPos(ImVec2(210.0f * s, ry));
+                        ImGui::SetCursorPos(ImVec2(246.0f * s, ry));
                         ImGui::PushTextWrapPos(hw - 8.0f * s);
                         ImGui::TextColored(Rgba(c), "%s", val.c_str());
                         ImGui::PopTextWrapPos();
                         ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
                         DrawHairlineDivider(hw, s);
                     };
-                    hrow("GPU Adapter", gpu_label + (gpu_vram.empty() ? "" : ("  (" + gpu_vram + ")")), kColTextSub);
-                    hrow("Host Check", doc_ready ? (doc_pass ? "PASS" : "WARN") : "Running...", doc_pass ? kColOk : kColWarn);
-                    hrow("Game Folder", pkg_ok ? cfg.package_dir : "Not selected", pkg_ok ? kColOk : kColWarn);
-                    hrow("Runner Binary", runner_ok ? cfg.runner_path : "Missing", runner_ok ? kColOk : kColFail);
-                    hrow("Profile Isolation", profile_dir.filename().string(), kColInfo);
+                    hrow(Tr("GPU Adapter"), gpu_label + (gpu_vram.empty() ? "" : ("  (" + gpu_vram + ")")), kColTextSub);
+                    hrow(Tr("Host Check"), doc_ready ? (doc_pass ? Tr("PASS") : Tr("WARN")) : Tr("Running..."), doc_pass ? kColOk : kColWarn);
+                    hrow(Tr("Game folder"), pkg_ok ? cfg.package_dir : Tr("Not selected"), pkg_ok ? kColOk : kColWarn);
+                    hrow(Tr("Runner Binary"), runner_ok ? cfg.runner_path : Tr("MISSING"), runner_ok ? kColOk : kColFail);
+                    hrow(Tr("Profile Isolation"), profile_dir.filename().string(), kColInfo);
 
                     ImGui::SetCursorPos(ImVec2(hw + 30.0f * s, 124.0f * s));
                     ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
@@ -3217,14 +3275,14 @@ int main(int argc, char** argv) {
                     ImGui::SetCursorPos(ImVec2(22.0f * s, 20.0f * s));
                     ImGui::BeginGroup();
                     ImGui::PushFont(fonts.title);
-                    ImGui::TextColored(Rgba(kColWhite), "Diagnostics");
+                    ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Diagnostics"));
                     ImGui::PopFont();
                     ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
                     ImGui::PushTextWrapPos(312.0f * s);
-                    ImGui::TextColored(Rgba(kColTextMuted), "Export a redacted local zip containing logs, config, and doctor output.");
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Export a redacted local zip containing logs, config, and doctor output."));
                     ImGui::PopTextWrapPos();
                     ImGui::Dummy(ImVec2(0.0f, 16.0f * s));
-                    if (DrawGhostPillButton("sys_zip", "Export Support Zip", ImVec2(288.0f * s, 42.0f * s), false, s, fonts.small)) {
+                    if (DrawGhostPillButton("sys_zip", Tr("Export Support Zip"), ImVec2(288.0f * s, 42.0f * s), false, s, fonts.small)) {
                         std::filesystem::path zp, bd;
                         std::string err, doc_raw;
                         { std::lock_guard<std::mutex> lock(doctor_state.mutex); doc_raw = doctor_state.raw_json; }
@@ -3232,27 +3290,27 @@ int main(int argc, char** argv) {
                         { std::lock_guard<std::mutex> lock(win_events_mutex); we = last_win_events; }
                         if (lilith::ExportSupportBundleZip(cfg.data_root, cfg, log_buffer.Snapshot(), doc_raw, we, zp, bd, err)) {
                             log_buffer.Push(lilith::LogSignal::kPass, "diagnostics", "Exported: " + zp.string());
-                            show_toast("Support zip exported", kColOk);
+                            show_toast(Tr("Support zip exported"), kColOk);
                         } else {
                             inline_error_banner = err;
-                            show_toast("Export failed", kColFail);
+                            show_toast(Tr("Export failed"), kColFail);
                         }
                     }
                     ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
-                    if (DrawGhostPillButton("sys_logs", "Open Logs Folder", ImVec2(288.0f * s, 42.0f * s), false, s, fonts.small)) {
+                    if (DrawGhostPillButton("sys_logs", Tr("Open Logs Folder"), ImVec2(288.0f * s, 42.0f * s), false, s, fonts.small)) {
                         OpenDirectoryInExplorer(std::filesystem::path(cfg.data_root) / "logs");
                     }
                     ImGui::EndGroup();
                     ImGui::EndChild();
                     ImGui::PopStyleColor();
                 } else {
-                    const char* flt[] = {"All", "Warnings", "Errors"};
+                    const char* flt[] = {Tr("All"), Tr("Warnings"), Tr("Errors")};
                     console_filter = static_cast<ConsoleFilter>(DrawSegmentedControl("con_flt", flt, 3, static_cast<int>(console_filter),
-                                                                                      330.0f * s, 38.0f * s, s, fonts.small));
-                    ImGui::SameLine(cw - 244.0f * s);
-                    if (DrawGhostPillButton("con_clr", "Clear", ImVec2(96.0f * s, 38.0f * s), false, s, fonts.small)) log_buffer.Clear();
+                                                                                      340.0f * s, 38.0f * s, s, fonts.small));
+                    ImGui::SameLine(cw - 256.0f * s);
+                    if (DrawGhostPillButton("con_clr", Tr("Clear"), ImVec2(100.0f * s, 38.0f * s), false, s, fonts.small)) log_buffer.Clear();
                     ImGui::SameLine(0.0f, 10.0f * s);
-                    if (DrawGhostPillButton("con_op", "Open Logs", ImVec2(136.0f * s, 38.0f * s), false, s, fonts.small)) {
+                    if (DrawGhostPillButton("con_op", Tr("Open Logs"), ImVec2(146.0f * s, 38.0f * s), false, s, fonts.small)) {
                         OpenDirectoryInExplorer(std::filesystem::path(cfg.data_root) / "logs");
                     }
                     ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
@@ -3278,9 +3336,9 @@ int main(int argc, char** argv) {
             } else {
                 // Tools tab
                 ImGui::PushFont(fonts.page);
-                ImGui::TextColored(Rgba(kColWhite), "Tools");
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Tools"));
                 ImGui::PopFont();
-                ImGui::TextColored(Rgba(kColTextMuted), "Shader preparation, folders, and resolved command preview.");
+                ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Shader preparation, folders, and resolved command preview."));
                 ImGui::Dummy(ImVec2(0.0f, 18.0f * s));
 
                 const float gap = 20.0f * s;
@@ -3299,20 +3357,20 @@ int main(int argc, char** argv) {
                     ImGui::TextColored(Rgba(kColTextMuted), "%s", desc);
                     ImGui::PopTextWrapPos();
                     ImGui::SetCursorPos(ImVec2(22.0f * s, th - 58.0f * s));
-                    if (DrawGhostPillButton(btn, btn, ImVec2(192.0f * s, 40.0f * s), false, s, fonts.small)) fn();
+                    if (DrawGhostPillButton(cid, btn, ImVec2(210.0f * s, 40.0f * s), false, s, fonts.small)) fn();
                     ImGui::EndGroup();
                     ImGui::EndChild();
                     ImGui::PopStyleColor();
                 };
 
                 ImGui::BeginDisabled(is_running);
-                tcard("t_warm", "Prepare Shaders", "Pre-compile shaders and pipelines for the active engine.", "Run Warm-up", [&]() {
+                tcard("t_warm", Tr("Prepare Shaders"), Tr("Pre-compile shaders and pipelines for the active engine."), Tr("Run Warm-up"), [&]() {
                     StartWarmup(cfg, child_runner, log_buffer, active_run_is_play,
                                 progress_fraction, progress_label, inline_error_banner, active_tab, sys_sub);
                 });
                 ImGui::EndDisabled();
                 ImGui::SameLine(0.0f, gap);
-                tcard("t_prof", "Profile Folder", "Open isolated saves, shader cache, and data for this engine.", "Open Profile", [&]() {
+                tcard("t_prof", Tr("Profile folder"), Tr("Open isolated saves, shader cache, and data for this engine."), Tr("Open Profile"), [&]() {
                     OpenDirectoryInExplorer(profile_dir);
                 });
 
@@ -3322,19 +3380,19 @@ int main(int argc, char** argv) {
                 ImGui::SetCursorPos(ImVec2(22.0f * s, 18.0f * s));
                 ImGui::BeginGroup();
                 ImGui::PushFont(fonts.title);
-                ImGui::TextColored(Rgba(kColWhite), "Import Profiles & Configuration");
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Import Profiles & Configuration"));
                 ImGui::PopFont();
                 ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
                 ImGui::PushFont(fonts.small);
                 if (!import_status_text.empty()) {
                     ImGui::TextColored(Rgba(import_status_col), "%s", import_status_text.c_str());
                 } else {
-                    ImGui::TextColored(Rgba(kColTextMuted),
-                                       "Import settings.ini, menu_style.ini, JSON configs, named profiles, and save files from another launcher folder (read-only copy).");
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s",
+                                       Tr("Import settings.ini, menu_style.ini, JSON configs, named profiles, and save files from another launcher folder (read-only copy)."));
                 }
                 ImGui::PopFont();
                 ImGui::SetCursorPos(ImVec2(22.0f * s, 92.0f * s));
-                if (DrawGhostPillButton("t_imp_btn", "Choose Source Folder...", ImVec2(256.0f * s, 40.0f * s), false, s, fonts.small)) {
+                if (DrawGhostPillButton("t_imp_btn", Tr("Choose Source Folder..."), ImVec2(276.0f * s, 40.0f * s), false, s, fonts.small)) {
                     SDL_ShowOpenFolderDialog(OnFolderDialogResult, &import_dialog, window, nullptr, false);
                 }
                 ImGui::EndGroup();
@@ -3349,7 +3407,7 @@ int main(int argc, char** argv) {
                 ImGui::SetCursorPos(ImVec2(22.0f * s, 18.0f * s));
                 ImGui::BeginGroup();
                 ImGui::PushFont(fonts.small);
-                ImGui::TextColored(Rgba(kColTextMuted), "RESOLVED PLAY COMMAND");
+                ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("RESOLVED PLAY COMMAND"));
                 ImGui::PopFont();
                 ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
                 ImGui::PushFont(fonts.mono);
@@ -3358,9 +3416,9 @@ int main(int argc, char** argv) {
                 ImGui::PopTextWrapPos();
                 ImGui::PopFont();
                 ImGui::SetCursorPos(ImVec2(22.0f * s, 94.0f * s));
-                if (DrawGhostPillButton("t_copy", "Copy Command", ImVec2(182.0f * s, 40.0f * s), false, s, fonts.small)) {
+                if (DrawGhostPillButton("t_copy", Tr("Copy Command"), ImVec2(198.0f * s, 40.0f * s), false, s, fonts.small)) {
                     SDL_SetClipboardText(prev.command_line.c_str());
-                    show_toast("Command copied", kColInfo);
+                    show_toast(Tr("Command copied"), kColInfo);
                 }
                 ImGui::EndGroup();
                 ImGui::EndChild();
@@ -3392,8 +3450,11 @@ int main(int argc, char** argv) {
             ImGui::PopStyleColor(4);
             bg->AddText(ImVec2(w0.x + edge_x + 195.0f * s, bar_y + 20.0f * s), Col(kColWhite), Tr(ready_to_play ? "Ready to play" : "Choose game folder"));
             const std::string sum_str = (is_compat
-                                            ? (lilith::DetectCompatibilityPreset(cfg) + ", " + cfg.compat_console + ", " + cfg.compat_upscaler + ", " + cfg.compat_resolution)
-                                            : (std::string("Core, ") + cfg.gpu_backend));
+                                            ? (std::string(tr_preset_label(lilith::DetectCompatibilityPreset(cfg))) + ", " +
+                                               (cfg.compat_console == "series-s" ? "Series S" : "Series X") + ", " +
+                                               tr_upscaler_label(cfg.compat_upscaler) + ", " +
+                                               (cfg.compat_resolution == "auto" ? std::string(Tr("Auto")) : cfg.compat_resolution))
+                                            : (std::string("Core, ") + (cfg.gpu_backend == "vulkan" ? "Vulkan" : "D3D12")));
             bg->AddText(ImVec2(w0.x + edge_x + 195.0f * s, bar_y + 44.0f * s), Col(kColTextSub), sum_str.c_str());
             ImGui::PopFont();
 
