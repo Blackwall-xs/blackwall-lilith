@@ -183,7 +183,7 @@ int main() {
         const std::filesystem::path pkg_dir = tmp.path / "pkg";
         const std::filesystem::path cache_dir = tmp.path / "cache";
         const std::filesystem::path data_dir = tmp.path / "data";
-        const std::filesystem::path launcher_exe = tmp.path / "lilith.exe";
+        const std::filesystem::path launcher_exe = tmp.path / "lilith-launcher.exe";
 #if defined(_WIN32)
         const std::filesystem::path runner_exe = runner_dir / "blackwall.exe";
 #else

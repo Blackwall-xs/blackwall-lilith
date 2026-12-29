@@ -8,7 +8,7 @@ It drives both **Blackwall Core** (`blackwall.exe`) and **Blackwall Compatibilit
 
 - [Blackwall-xs/blackwall-core](https://github.com/Blackwall-xs/blackwall-core): Core title runner, HLE shims, and tests.
 - [Blackwall-xs/blackwall-compatibility](https://github.com/Blackwall-xs/blackwall-compatibility): Blackwall Compatibility runtime (`bwcompat.exe`).
-- [Blackwall-xs/blackwall-lilith](https://github.com/Blackwall-xs/blackwall-lilith): This desktop launcher (`lilith.exe`).
+- [Blackwall-xs/blackwall-lilith](https://github.com/Blackwall-xs/blackwall-lilith): This desktop launcher (`lilith-launcher.exe`).
 
 ## Features
 
@@ -38,10 +38,10 @@ To build only the library and unit tests without fetching SDL3 or Dear ImGui, pa
 ## Usage
 
 ```powershell
-lilith.exe --version
-lilith.exe --help
-lilith.exe --print-plan --engine blackwall --stage play
-lilith.exe --print-plan --engine compatibility --stage warmup
+lilith-launcher.exe --version
+lilith-launcher.exe --help
+lilith-launcher.exe --print-plan --engine blackwall --stage play
+lilith-launcher.exe --print-plan --engine compatibility --stage warmup
 ```
 
 ## License

@@ -3,6 +3,8 @@
 
 #include <winver.h>
 
+1 ICON "@LILITH_ICON_PATH@"
+
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
  PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
@@ -19,9 +21,9 @@ BEGIN
             VALUE "CompanyName", "Blackwall-xs"
             VALUE "FileDescription", "Lilith - Blackwall Desktop Launcher"
             VALUE "FileVersion", "@PROJECT_VERSION@"
-            VALUE "InternalName", "lilith"
+            VALUE "InternalName", "lilith-launcher"
             VALUE "LegalCopyright", "GPL-3.0-or-later"
-            VALUE "OriginalFilename", "lilith.exe"
+            VALUE "OriginalFilename", "lilith-launcher.exe"
             VALUE "ProductName", "Lilith"
             VALUE "ProductVersion", "@PROJECT_VERSION@"
         END

@@ -1,6 +1,7 @@
 // Blackwall - experimental Xbox Series X|S (Scarlett / Gen9) title runner.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "blackwall_logo_data.hpp"
 #include "lilith_config.hpp"
 #include "lilith_diag.hpp"
 #include "lilith_env.hpp"
@@ -189,28 +190,28 @@ FontSet RebuildFonts(ImGuiIO& io, SDL_Renderer* renderer, float layout_scale, fl
 #else
     const char* reg[] = {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf"};
     const char* semi[] = {"/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"};
-    const char* bold[] = semi;
+    const char* bold[] = {"/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"};
     const char* mono[] = {"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "/usr/share/fonts/TTF/DejaVuSansMono.ttf"};
 #endif
 
     FontSet f;
-    f.body = LoadFont(io, reg, std::size(reg), std::round(14.5f * rs));
+    f.body = LoadFont(io, reg, std::size(reg), std::round(20.0f * rs));
     if (f.body == nullptr) {
         ImFontConfig fc;
-        fc.SizePixels = std::round(14.5f * rs);
+        fc.SizePixels = std::round(20.0f * rs);
         f.body = io.Fonts->AddFontDefault(&fc);
     }
-    f.body_bold = LoadFont(io, semi, std::size(semi), std::round(14.5f * rs));
+    f.body_bold = LoadFont(io, semi, std::size(semi), std::round(20.0f * rs));
     if (f.body_bold == nullptr) f.body_bold = f.body;
-    f.small = LoadFont(io, reg, std::size(reg), std::round(12.2f * rs));
+    f.small = LoadFont(io, reg, std::size(reg), std::round(16.5f * rs));
     if (f.small == nullptr) f.small = f.body;
-    f.title = LoadFont(io, bold, std::size(bold), std::round(17.5f * rs));
+    f.title = LoadFont(io, bold, std::size(bold), std::round(24.0f * rs));
     if (f.title == nullptr) f.title = f.body_bold;
-    f.page = LoadFont(io, bold, std::size(bold), std::round(30.0f * rs));
+    f.page = LoadFont(io, bold, std::size(bold), std::round(40.0f * rs));
     if (f.page == nullptr) f.page = f.title;
-    f.hero = LoadFont(io, bold, std::size(bold), std::round(40.0f * rs));
+    f.hero = LoadFont(io, bold, std::size(bold), std::round(52.0f * rs));
     if (f.hero == nullptr) f.hero = f.page;
-    f.mono = LoadFont(io, mono, std::size(mono), std::round(12.5f * rs));
+    f.mono = LoadFont(io, mono, std::size(mono), std::round(16.5f * rs));
     if (f.mono == nullptr) f.mono = f.body;
 
     io.Fonts->Build();
@@ -327,49 +328,47 @@ bool DrawWindowControlButton(const char* id, int kind, bool maximized, ImVec2 po
 }
 
 SDL_Surface* CreateIcon() {
-    constexpr int kS = 32;
-    SDL_Surface* surf = SDL_CreateSurface(kS, kS, SDL_PIXELFORMAT_RGBA32);
-    if (surf == nullptr) return nullptr;
-    SDL_FillSurfaceRect(surf, nullptr, 0xFF100E0DU);
-    auto* px = static_cast<std::uint32_t*>(surf->pixels);
-    const int p = surf->pitch / 4;
-    auto put = [&](int x, int y, std::uint32_t c) {
-        if (x >= 0 && x < kS && y >= 0 && y < kS) px[y * p + x] = c;
-    };
-    for (int i = 1; i < kS - 1; ++i) {
-        put(i, 1, 0xFF342C2AU);
-        put(i, kS - 2, 0xFF342C2AU);
-        put(1, i, 0xFF342C2AU);
-        put(kS - 2, i, 0xFF342C2AU);
-    }
-    for (int y = 6; y < 26; ++y)
-        for (int x = 7; x < 11; ++x) put(x, y, 0xFF1409E5U);
-    for (int y = 6; y < 10; ++y)
-        for (int x = 14; x < 25; ++x) put(x, y, 0xFFF7F2F2U);
-    for (int y = 14; y < 18; ++y)
-        for (int x = 14; x < 22; ++x) put(x, y, 0xFFF7F2F2U);
-    for (int y = 22; y < 26; ++y)
-        for (int x = 14; x < 25; ++x) put(x, y, 0xFFF7F2F2U);
-    return surf;
+    const auto rgba = lilith::brand::DecodeQoiRgba(
+        lilith::brand::kIconQoiData, sizeof(lilith::brand::kIconQoiData),
+        lilith::brand::kIconWidth, lilith::brand::kIconHeight);
+    SDL_Surface* tmp = SDL_CreateSurfaceFrom(
+        lilith::brand::kIconWidth, lilith::brand::kIconHeight,
+        SDL_PIXELFORMAT_RGBA32, const_cast<std::uint8_t*>(rgba.data()),
+        lilith::brand::kIconWidth * 4);
+    if (tmp == nullptr) return nullptr;
+    SDL_Surface* owned = SDL_DuplicateSurface(tmp);
+    SDL_DestroySurface(tmp);
+    return owned;
 }
 
-void DrawSmallBrandMark(ImDrawList* dl, ImVec2 pos, float sz) {
+SDL_Texture* CreateRgbaTexture(SDL_Renderer* renderer, const unsigned char* qoi_data, std::size_t qoi_size, int w, int h) {
+    if (renderer == nullptr) return nullptr;
+    const auto rgba = lilith::brand::DecodeQoiRgba(qoi_data, qoi_size, w, h);
+    SDL_Texture* tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
+    if (tex == nullptr) return nullptr;
+    if (!SDL_UpdateTexture(tex, nullptr, rgba.data(), w * 4)) {
+        SDL_DestroyTexture(tex);
+        return nullptr;
+    }
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
+    return tex;
+}
+
+void DrawSmallBrandMark(ImDrawList* dl, ImVec2 pos, float sz, SDL_Texture* icon_tex) {
+    if (icon_tex != nullptr) {
+        dl->AddImage(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(icon_tex)),
+                     pos, ImVec2(pos.x + sz, pos.y + sz));
+        return;
+    }
     const float r = sz * 0.28f;
     dl->AddRectFilled(pos, ImVec2(pos.x + sz, pos.y + sz), Col(kColCrimson), r);
     dl->AddRectFilledMultiColor(pos, ImVec2(pos.x + sz, pos.y + sz),
                                 Col(kColCrimsonHot, 0.45f), Col(kColCrimson, 0.0f),
                                 Col(0x00000000U), Col(0x00000000U));
-    dl->AddRectFilled(ImVec2(pos.x + sz * 0.25f, pos.y + sz * 0.22f),
-                      ImVec2(pos.x + sz * 0.38f, pos.y + sz * 0.78f), Col(kColWhite), 1.5f);
-    dl->AddRectFilled(ImVec2(pos.x + sz * 0.46f, pos.y + sz * 0.22f),
-                      ImVec2(pos.x + sz * 0.77f, pos.y + sz * 0.33f), Col(kColWhite), 1.5f);
-    dl->AddRectFilled(ImVec2(pos.x + sz * 0.46f, pos.y + sz * 0.44f),
-                      ImVec2(pos.x + sz * 0.69f, pos.y + sz * 0.55f), Col(kColWhite), 1.5f);
-    dl->AddRectFilled(ImVec2(pos.x + sz * 0.46f, pos.y + sz * 0.67f),
-                      ImVec2(pos.x + sz * 0.77f, pos.y + sz * 0.78f), Col(kColWhite), 1.5f);
 }
 
-void DrawAmbientBackdrop(ImDrawList* dl, ImVec2 w0, ImVec2 w1, float s, bool hero_mode, float time_s) {
+void DrawAmbientBackdrop(ImDrawList* dl, ImVec2 w0, ImVec2 w1, float s, bool hero_mode, float time_s, SDL_Texture* logo_tex) {
     const float w = w1.x - w0.x;
     const float h = w1.y - w0.y;
     const float pulse = 0.92f + 0.08f * std::sin(time_s * 1.15f);
@@ -410,9 +409,14 @@ void DrawAmbientBackdrop(ImDrawList* dl, ImVec2 w0, ImVec2 w1, float s, bool her
                             Col(i % 7 == 0 ? kColCrimsonHot : kColWhite, a), 8);
     }
 
-    // Razor horizontal crimson light flare across the emblem horizon.
-    const float beam_y = cx.y + 8.0f * s;
-    const float ba = hero_mode ? 1.0f : 0.32f;
+    // Blackwall website iceberg emblem geometry (waterline sits at y=178/512 in blackwall-logo.svg).
+    const float eh = std::clamp(h * (hero_mode ? 0.68f : 0.48f), 320.0f * s, (hero_mode ? 640.0f : 440.0f) * s);
+    const ImVec2 e0(cx.x - eh * 0.5f, cx.y - eh * 0.48f);
+    const ImVec2 e1(e0.x + eh, e0.y + eh);
+
+    // Razor horizontal crimson light flare aligned directly to the iceberg waterline.
+    const float beam_y = e0.y + eh * (178.0f / 512.0f);
+    const float ba = hero_mode ? 1.0f : 0.30f;
     dl->AddRectFilledMultiColor(
         ImVec2(w0.x, beam_y - 26.0f * s), ImVec2(w1.x, beam_y),
         Col(kColCrimson, 0.0f), Col(kColCrimson, 0.0f),
@@ -423,69 +427,28 @@ void DrawAmbientBackdrop(ImDrawList* dl, ImVec2 w0, ImVec2 w1, float s, bool her
         Col(kColCrimson, 0.0f), Col(kColCrimson, 0.0f));
     dl->AddLine(ImVec2(w0.x + 20.0f * s, beam_y), ImVec2(w1.x - 20.0f * s, beam_y),
                 Col(kColCrimsonHot, 0.40f * ba * pulse), 1.4f * s);
-    dl->AddLine(ImVec2(cx.x - 220.0f * s, beam_y), ImVec2(cx.x + 220.0f * s, beam_y),
-                Col(kColWhite, 0.48f * ba * pulse), 1.0f * s);
+    dl->AddLine(ImVec2(cx.x - eh * 0.46f, beam_y), ImVec2(cx.x + eh * 0.46f, beam_y),
+                Col(kColWhite, 0.52f * ba * pulse), 1.2f * s);
 
-    // Monumental glass monolith "B" silhouette (original Blackwall art).
-    const float eh = std::clamp(h * (hero_mode ? 0.50f : 0.39f), 260.0f * s, (hero_mode ? 460.0f : 340.0f) * s);
-    const float ew = eh * 0.78f;
-    const ImVec2 e0(cx.x - ew * 0.52f, cx.y - eh * 0.52f);
-    const ImVec2 e1(e0.x + ew, e0.y + eh);
-    const float er = 36.0f * s;
-    const float glass_a = hero_mode ? 1.0f : 0.36f;
-
-    // Outer smoked-glass shield frame with subtle specular rim.
-    dl->AddRectFilledMultiColor(e0, e1,
-                                Col(0x1E181CFFU, 0.56f * glass_a),
-                                Col(0x3D1219FFU, 0.46f * glass_a),
-                                Col(0x120A0DFFU, 0.60f * glass_a),
-                                Col(0x121218FFU, 0.64f * glass_a));
-    dl->AddRect(e0, e1, Col(kColWhite, 0.18f * glass_a), er, 0, 1.5f * s);
-    dl->AddRect(ImVec2(e0.x + 4.0f * s, e0.y + 4.0f * s), ImVec2(e1.x - 4.0f * s, e1.y - 4.0f * s),
-                Col(kColCrimsonHot, 0.18f * glass_a), er - 3.0f * s, 0, 1.0f * s);
-
-    // Inner luminous crimson monolith spine.
-    const float spine_x0 = e0.x + ew * 0.18f;
-    const float spine_x1 = e0.x + ew * 0.34f;
-    const float spine_y0 = e0.y + eh * 0.16f;
-    const float spine_y1 = e0.y + eh * 0.84f;
-    dl->AddRectFilled(ImVec2(spine_x0 - 6.0f * s, spine_y0 - 6.0f * s),
-                      ImVec2(spine_x1 + 6.0f * s, spine_y1 + 6.0f * s),
-                      Col(kColCrimson, 0.20f * glass_a * pulse), 14.0f * s);
-    dl->AddRectFilledMultiColor(ImVec2(spine_x0, spine_y0), ImVec2(spine_x1, spine_y1),
-                                Col(kColCrimsonHot, 0.92f * glass_a),
-                                Col(kColCrimson, 0.85f * glass_a),
-                                Col(kColCrimsonDeep, 0.90f * glass_a),
-                                Col(kColCrimson, 0.95f * glass_a));
-    dl->AddRect(ImVec2(spine_x0, spine_y0), ImVec2(spine_x1, spine_y1),
-                Col(kColWhite, 0.32f * glass_a), 8.0f * s, 0, 1.0f * s);
-
-    // Three stepped frosted-glass horizontal slabs.
-    auto draw_slab = [&](float y0_frac, float y1_frac, float x1_frac, float tint_a) {
-        const ImVec2 s0(e0.x + ew * 0.42f, e0.y + eh * y0_frac);
-        const ImVec2 s1(e0.x + ew * x1_frac, e0.y + eh * y1_frac);
-        dl->AddRectFilledMultiColor(s0, s1,
-                                    Col(kColWhite, (0.28f + tint_a) * glass_a),
-                                    Col(0xFFD6DAFFU, 0.14f * glass_a),
-                                    Col(0x6E6E7EFFU, 0.08f * glass_a),
-                                    Col(kColWhite, 0.18f * glass_a));
-        dl->AddRect(s0, s1, Col(kColWhite, 0.34f * glass_a), 10.0f * s, 0, 1.2f * s);
-    };
-    draw_slab(0.16f, 0.32f, 0.84f, 0.04f);
-    draw_slab(0.42f, 0.58f, 0.72f, 0.07f);
-    draw_slab(0.68f, 0.84f, 0.84f, 0.02f);
+    // Render blackwall-logo.svg iceberg emblem on top of the horizon glow.
+    const float logo_alpha = hero_mode ? 0.98f : 0.22f;
+    if (logo_tex != nullptr) {
+        const ImU32 tint = Col(0xFFFFFFFFU, logo_alpha);
+        dl->AddImage(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(logo_tex)),
+                     e0, e1, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
+    }
 
     // Quiet bottom horizon reflection bars on the Play page.
     if (hero_mode) {
-        const float base_y = e1.y + 34.0f * s;
-        for (int i = 0; i < 5; ++i) {
+        const float base_y = e1.y + 4.0f * s;
+        for (int i = 0; i < 4; ++i) {
             const float ry = base_y + static_cast<float>(i) * 14.0f * s;
-            const float hw = (125.0f - static_cast<float>(i) * 19.0f) * s;
-            const float rx_off = static_cast<float>((i % 2 == 0) ? -12 : 14) * s;
+            const float hw = (132.0f - static_cast<float>(i) * 24.0f) * s;
+            const float rx_off = static_cast<float>((i % 2 == 0) ? -10 : 12) * s;
             dl->AddRectFilled(
                 ImVec2(cx.x - hw + rx_off, ry),
-                ImVec2(cx.x + hw + rx_off, ry + 4.0f * s),
-                Col(i < 2 ? kColCrimsonHot : kColWhite, 0.16f - static_cast<float>(i) * 0.026f),
+                ImVec2(cx.x + hw + rx_off, ry + 3.5f * s),
+                Col(i < 2 ? kColCrimsonHot : kColWhite, 0.14f - static_cast<float>(i) * 0.025f),
                 3.0f * s);
         }
     }
@@ -923,6 +886,13 @@ int main(int argc, char** argv) {
         SDL_DestroySurface(icon);
     }
 
+    SDL_Texture* icon_tex = CreateRgbaTexture(
+        renderer, lilith::brand::kIconQoiData, sizeof(lilith::brand::kIconQoiData),
+        lilith::brand::kIconWidth, lilith::brand::kIconHeight);
+    SDL_Texture* logo_tex = CreateRgbaTexture(
+        renderer, lilith::brand::kLogoQoiData, sizeof(lilith::brand::kLogoQoiData),
+        lilith::brand::kLogoWidth, lilith::brand::kLogoHeight);
+
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -1344,29 +1314,30 @@ int main(int argc, char** argv) {
         const float H = w1.y - w0.y;
         const float s = layout_scale;
 
-        DrawAmbientBackdrop(bg, w0, w1, s, active_tab == TopTab::kPlay, time_s);
+        DrawAmbientBackdrop(bg, w0, w1, s, active_tab == TopTab::kPlay, time_s, logo_tex);
 
         // -----------------------------------------------------------------
         // TOP FLOATING HEADER BAR (brand | capsule nav | engine pill | window controls)
         // -----------------------------------------------------------------
         const bool is_maximized = (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) != 0;
-        const float top_h = 68.0f * s;
-        const float edge_x = 30.0f * s;
-        DrawSmallBrandMark(bg, ImVec2(w0.x + edge_x, w0.y + 20.0f * s), 28.0f * s);
+        const float top_h = 76.0f * s;
+        const float edge_x = 32.0f * s;
+        const float brand_sz = 38.0f * s;
+        DrawSmallBrandMark(bg, ImVec2(w0.x + edge_x, w0.y + 19.0f * s), brand_sz, icon_tex);
         ImGui::PushFont(fonts.title);
         const ImVec2 bw_sz = ImGui::CalcTextSize("Blackwall");
-        bg->AddText(ImVec2(w0.x + edge_x + 38.0f * s, w0.y + 23.0f * s), Col(kColWhite), "Blackwall");
+        bg->AddText(ImVec2(w0.x + edge_x + brand_sz + 12.0f * s, w0.y + 26.0f * s), Col(kColWhite), "Blackwall");
         ImGui::PopFont();
         ImGui::PushFont(fonts.small);
-        bg->AddText(ImVec2(w0.x + edge_x + 38.0f * s + bw_sz.x + 10.0f * s, w0.y + 28.0f * s), Col(kColTextMuted), lilith::kVersionString);
+        bg->AddText(ImVec2(w0.x + edge_x + brand_sz + 12.0f * s + bw_sz.x + 12.0f * s, w0.y + 32.0f * s), Col(kColTextMuted), lilith::kVersionString);
         ImGui::PopFont();
 
         // Centered capsule navigation bar.
         const char* nav_labels[] = {"Play", "Settings", "Engines", "System", "Tools"};
-        const float pill_h = 40.0f * s;
-        const float pill_w = 472.0f * s;
+        const float pill_h = 46.0f * s;
+        const float pill_w = 560.0f * s;
         const float pill_x = w0.x + (W - pill_w) * 0.5f;
-        const float pill_y = w0.y + 16.0f * s;
+        const float pill_y = w0.y + 15.0f * s;
         ImGui::SetCursorScreenPos(ImVec2(pill_x, pill_y));
         const int picked_tab = DrawSegmentedControl("top_nav", nav_labels, 5, static_cast<int>(active_tab),
                                                     pill_w, pill_h, s, fonts.body_bold);
@@ -1375,8 +1346,8 @@ int main(int argc, char** argv) {
         }
 
         // Right-side floating window controls (minimize, maximize/restore, close).
-        const float wb_w = 38.0f * s;
-        const float wb_h = 30.0f * s;
+        const float wb_w = 42.0f * s;
+        const float wb_h = 32.0f * s;
         const float wb_y = w0.y + 10.0f * s;
         const float wb_x0 = w1.x - 12.0f * s - wb_w * 3.0f;
         if (DrawWindowControlButton("wb_min", 0, is_maximized, ImVec2(wb_x0, wb_y), ImVec2(wb_w, wb_h), s)) {
@@ -1399,13 +1370,14 @@ int main(int argc, char** argv) {
 
         // Right-side active engine quick pill tucked cleanly left of window buttons.
         const char* eng_pill_txt = is_compat ? "Compatibility" : "Core Engine";
-        const float ep_w = 138.0f * s;
-        const ImVec2 ep0(wb_x0 - 16.0f * s - ep_w, w0.y + 18.0f * s);
+        const float ep_w = 192.0f * s;
+        const float ep_h = 42.0f * s;
+        const ImVec2 ep0(wb_x0 - 16.0f * s - ep_w, w0.y + 17.0f * s);
         ImGui::SetCursorScreenPos(ep0);
-        if (DrawGhostPillButton("top_eng", eng_pill_txt, ImVec2(ep_w, 36.0f * s), false, s, fonts.small)) {
+        if (DrawGhostPillButton("top_eng", eng_pill_txt, ImVec2(ep_w, ep_h), false, s, fonts.body)) {
             active_tab = TopTab::kEngines;
         }
-        bg->AddCircleFilled(ImVec2(ep0.x + 14.0f * s, ep0.y + 18.0f * s), 3.6f * s,
+        bg->AddCircleFilled(ImVec2(ep0.x + 16.0f * s, ep0.y + ep_h * 0.5f), 4.0f * s,
                             Col(is_compat ? kColCrimsonHot : kColOk));
 
         // Refresh native frameless drag/resize hit-test rectangles.
@@ -1413,20 +1385,20 @@ int main(int argc, char** argv) {
         hit_state.resize_margin = 6.0f * s;
         hit_state.maximized = is_maximized;
         hit_state.nav_rect = {pill_x - w0.x, pill_y - w0.y, pill_x - w0.x + pill_w, pill_y - w0.y + pill_h};
-        hit_state.eng_rect = {ep0.x - w0.x, ep0.y - w0.y, ep0.x - w0.x + ep_w, ep0.y - w0.y + 36.0f * s};
+        hit_state.eng_rect = {ep0.x - w0.x, ep0.y - w0.y, ep0.x - w0.x + ep_w, ep0.y - w0.y + ep_h};
         hit_state.win_btns_rect = {wb_x0 - w0.x, wb_y - w0.y, wb_x0 - w0.x + wb_w * 3.0f, wb_y - w0.y + wb_h};
 
         // -----------------------------------------------------------------
         // BODY AREA
         // -----------------------------------------------------------------
-        const float bottom_bar_h = (active_tab == TopTab::kPlay) ? 88.0f * s : 72.0f * s;
+        const float bottom_bar_h = (active_tab == TopTab::kPlay) ? 104.0f * s : 84.0f * s;
         const float body_y = w0.y + top_h;
         const float body_h = H - top_h - bottom_bar_h;
 
         if (active_tab == TopTab::kPlay) {
             // Right floating frosted glass launch card.
-            const float cw = std::clamp(W * 0.30f, 430.0f * s, 500.0f * s);
-            const float ch = (std::min)(432.0f * s, body_h - 32.0f * s);
+            const float cw = std::clamp(W * 0.31f, 480.0f * s, 560.0f * s);
+            const float ch = (std::min)(504.0f * s, body_h - 32.0f * s);
             const float right_margin = (std::max)(edge_x + 8.0f * s, W * 0.055f);
             const ImVec2 c0(w1.x - right_margin - cw, body_y + (body_h - ch) * 0.48f);
             const ImVec2 c1(c0.x + cw, c0.y + ch);
@@ -1442,47 +1414,48 @@ int main(int argc, char** argv) {
             bg->AddLine(ImVec2(c0.x + cr, c0.y + 1.0f), ImVec2(c1.x - cr, c0.y + 1.0f),
                         Col(kColWhite, 0.34f), 1.0f);
 
-            const float cp = 28.0f * s;
+            const float cp = 30.0f * s;
             const float inner_w = cw - cp * 2.0f;
 
             // Status dot + label.
-            bg->AddCircleFilled(ImVec2(c0.x + cp + 5.0f * s, c0.y + cp + 8.0f * s), 4.5f * s, Col(status_dot));
+            bg->AddCircleFilled(ImVec2(c0.x + cp + 5.0f * s, c0.y + cp + 10.0f * s), 5.0f * s, Col(status_dot));
             ImGui::PushFont(fonts.body);
-            bg->AddText(ImVec2(c0.x + cp + 18.0f * s, c0.y + cp), Col(kColTextSub), status_headline.c_str());
+            bg->AddText(ImVec2(c0.x + cp + 19.0f * s, c0.y + cp), Col(kColTextSub), status_headline.c_str());
             ImGui::PopFont();
 
             // Big game title (derived from folder leaf).
             const std::string title_txt = DerivePackageTitle(cfg.package_dir);
             ImGui::PushFont(fonts.hero);
-            bg->AddText(ImVec2(c0.x + cp, c0.y + cp + 30.0f * s), Col(kColWhite), title_txt.c_str());
+            bg->AddText(ImVec2(c0.x + cp, c0.y + cp + 34.0f * s), Col(kColWhite), title_txt.c_str());
             ImGui::PopFont();
 
             // Engine micro-label + capsule segmented switch.
             ImGui::PushFont(fonts.small);
-            bg->AddText(ImVec2(c0.x + cp, c0.y + cp + 94.0f * s), Col(kColTextMuted), "ENGINE");
+            bg->AddText(ImVec2(c0.x + cp, c0.y + cp + 106.0f * s), Col(kColTextMuted), "ENGINE");
             ImGui::PopFont();
             const char* eng_opts[] = {"Core", "Compatibility"};
-            ImGui::SetCursorScreenPos(ImVec2(c0.x + cp, c0.y + cp + 116.0f * s));
+            ImGui::SetCursorScreenPos(ImVec2(c0.x + cp, c0.y + cp + 132.0f * s));
             ImGui::BeginDisabled(is_running);
             const int chosen_eng = DrawSegmentedControl("play_eng_seg", eng_opts, 2, is_compat ? 1 : 0,
-                                                        inner_w, 42.0f * s, s, fonts.body_bold);
+                                                        inner_w, 48.0f * s, s, fonts.body_bold);
             if (chosen_eng != (is_compat ? 1 : 0)) apply_engine(chosen_eng);
             ImGui::EndDisabled();
 
             // Mode / Backend row.
-            const float mode_y = c0.y + cp + 174.0f * s;
-            const float mode_h = 34.0f * s;
+            const float mode_y = c0.y + cp + 198.0f * s;
+            const float mode_h = 40.0f * s;
+            const float mode_label_w = 74.0f * s;
             if (is_compat) {
                 ImGui::PushFont(fonts.small);
                 const float l_h = ImGui::CalcTextSize("MODE").y;
                 bg->AddText(ImVec2(c0.x + cp, mode_y + (mode_h - l_h) * 0.5f), Col(kColTextMuted), "MODE");
                 ImGui::PopFont();
                 const char* r_opts[] = {"Auto", "Translated", "Native"};
-                const float rw = inner_w - 64.0f * s;
-                ImGui::SetCursorScreenPos(ImVec2(c0.x + cp + 64.0f * s, mode_y));
+                const float rw = inner_w - mode_label_w;
+                ImGui::SetCursorScreenPos(ImVec2(c0.x + cp + mode_label_w, mode_y));
                 ImGui::BeginDisabled(is_running);
                 const int next_r = DrawSegmentedControl("play_mode_seg", r_opts, 3, edit_compat_renderer_idx,
-                                                        rw, mode_h, s, fonts.small);
+                                                        rw, mode_h, s, fonts.body);
                 if (next_r != edit_compat_renderer_idx) {
                     edit_compat_renderer_idx = next_r;
                     const char* vals[] = {"auto", "translated", "native"};
@@ -1497,11 +1470,11 @@ int main(int argc, char** argv) {
                 bg->AddText(ImVec2(c0.x + cp, mode_y + (mode_h - l_h) * 0.5f), Col(kColTextMuted), "API");
                 ImGui::PopFont();
                 const char* b_opts[] = {"D3D12", "Vulkan"};
-                const float bw = inner_w - 64.0f * s;
-                ImGui::SetCursorScreenPos(ImVec2(c0.x + cp + 64.0f * s, mode_y));
+                const float bw = inner_w - mode_label_w;
+                ImGui::SetCursorScreenPos(ImVec2(c0.x + cp + mode_label_w, mode_y));
                 ImGui::BeginDisabled(is_running);
                 const int next_b = DrawSegmentedControl("play_api_seg", b_opts, 2, edit_gpu_idx,
-                                                        bw, mode_h, s, fonts.small);
+                                                        bw, mode_h, s, fonts.body);
                 if (next_b != edit_gpu_idx) {
                     edit_gpu_idx = next_b;
                     const char* vals[] = {"d3d12", "vulkan"};
@@ -1513,34 +1486,34 @@ int main(int argc, char** argv) {
             }
 
             // GPU info hairline row.
-            const float gpu_y = c0.y + cp + 228.0f * s;
+            const float gpu_y = c0.y + cp + 260.0f * s;
             bg->AddLine(ImVec2(c0.x + cp, gpu_y), ImVec2(c1.x - cp, gpu_y), Col(kColWhite, 0.08f), 1.0f);
             ImGui::PushFont(fonts.body);
             std::string short_gpu = gpu_label;
             if (!gpu_vram.empty()) short_gpu += "  ·  " + gpu_vram;
-            bg->AddText(ImVec2(c0.x + cp, gpu_y + 11.0f * s), Col(kColTextSub), short_gpu.c_str());
+            bg->AddText(ImVec2(c0.x + cp, gpu_y + 13.0f * s), Col(kColTextSub), short_gpu.c_str());
             ImGui::PopFont();
             ImGui::SetCursorScreenPos(ImVec2(c0.x + cp, gpu_y));
-            if (ImGui::InvisibleButton("gpu_row_jump", ImVec2(inner_w, 38.0f * s))) {
+            if (ImGui::InvisibleButton("gpu_row_jump", ImVec2(inner_w, 44.0f * s))) {
                 active_tab = TopTab::kSystem;
                 sys_sub = SystemSubTab::kHealth;
             }
 
             // Massive high-contrast PLAY pill button.
-            ImGui::SetCursorScreenPos(ImVec2(c0.x + cp, c1.y - cp - 84.0f * s));
+            ImGui::SetCursorScreenPos(ImVec2(c0.x + cp, c1.y - cp - 98.0f * s));
             if (!is_running) {
-                if (DrawBigPlayButton("hero_play", "Play", ImVec2(inner_w, 54.0f * s), false, fonts.title, s, true)) {
+                if (DrawBigPlayButton("hero_play", "Play", ImVec2(inner_w, 60.0f * s), false, fonts.title, s, true)) {
                     trigger_play();
                 }
             } else {
-                if (DrawBigPlayButton("hero_stop", "Stop", ImVec2(inner_w, 54.0f * s), true, fonts.title, s, false)) {
+                if (DrawBigPlayButton("hero_stop", "Stop", ImVec2(inner_w, 60.0f * s), true, fonts.title, s, false)) {
                     log_buffer.Push(lilith::LogSignal::kWarn, "lilith", "Stop requested by user...");
                     child_runner.RequestStop(2000);
                 }
             }
 
             // Footer micro links inside card.
-            const float fl_y = c1.y - cp - 18.0f * s;
+            const float fl_y = c1.y - cp - 22.0f * s;
             ImGui::SetCursorScreenPos(ImVec2(c0.x + cp, fl_y));
             ImGui::PushFont(fonts.small);
             ImGui::PushStyleColor(ImGuiCol_Text, Rgba(kColTextMuted));
@@ -1598,7 +1571,7 @@ int main(int argc, char** argv) {
                 bg->AddText(ImVec2(x, strip_y + 16.0f * s), Col(kColTextMuted), k);
                 ImGui::PopFont();
                 ImGui::PushFont(fonts.body_bold);
-                bg->AddText(ImVec2(x, strip_y + 34.0f * s), Col(kColWhite), v.c_str());
+                bg->AddText(ImVec2(x, strip_y + 39.0f * s), Col(kColWhite), v.c_str());
                 ImGui::PopFont();
             };
             spec_col(0, "Engine", is_compat ? "Blackwall Compatibility" : "Blackwall Core");
@@ -1609,16 +1582,16 @@ int main(int argc, char** argv) {
 
             ImGui::PushFont(fonts.small);
             const std::string ver_foot = std::string("v") + lilith::kVersionString + "  ·  " + (runner_ok ? "Runner ready" : "Runner missing");
-            bg->AddText(ImVec2(w0.x + edge_x, w1.y - 24.0f * s), Col(kColTextMuted), ver_foot.c_str());
+            bg->AddText(ImVec2(w0.x + edge_x, w1.y - 28.0f * s), Col(kColTextMuted), ver_foot.c_str());
             const char* right_hint = is_compat ? "F1 opens the in-game overlay" : "Isolated profile under profiles/blackwall";
             const ImVec2 hsz = ImGui::CalcTextSize(right_hint);
-            bg->AddText(ImVec2(w1.x - edge_x - hsz.x, w1.y - 24.0f * s), Col(kColTextMuted), right_hint);
+            bg->AddText(ImVec2(w1.x - edge_x - hsz.x, w1.y - 28.0f * s), Col(kColTextMuted), right_hint);
             ImGui::PopFont();
         } else {
             // Secondary Pages inside one sleek frosted dark-glass container.
-            const float pw = (std::min)(W - 76.0f * s, 1380.0f * s);
+            const float pw = (std::min)(W - 76.0f * s, 1480.0f * s);
             const float px = (W - pw) * 0.5f;
-            const float ph = (std::min)(body_h - 24.0f * s, 740.0f * s);
+            const float ph = (std::min)(body_h - 24.0f * s, 800.0f * s);
             const float py = body_y + (body_h - ph) * 0.5f;
             const ImVec2 p0(w0.x + px, py);
             const ImVec2 p1(p0.x + pw, p0.y + ph);
@@ -1626,7 +1599,7 @@ int main(int argc, char** argv) {
             bg->AddRectFilled(p0, p1, Col(0x0D0D12FFU, 0.88f), 22.0f * s);
             bg->AddRect(p0, p1, Col(kColWhite, 0.13f), 22.0f * s, 0, 1.0f);
 
-            const float pad = 30.0f * s;
+            const float pad = 32.0f * s;
             const float cw = pw - pad * 2.0f;
             const float ch = ph - pad * 2.0f;
             ImGui::SetCursorScreenPos(ImVec2(p0.x + pad, p0.y + pad));
@@ -1640,64 +1613,66 @@ int main(int argc, char** argv) {
                 ImGui::PopFont();
                 if (!gpu_label.empty()) {
                     const std::string gshort = gpu_label.substr(0, 32);
+                    ImGui::PushFont(fonts.small);
                     const float gw = ImGui::CalcTextSize(gshort.c_str()).x;
                     ImGui::SameLine(cw - gw);
-                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 10.0f * s);
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 14.0f * s);
                     ImGui::TextColored(Rgba(kColTextSub), "%s", gshort.c_str());
+                    ImGui::PopFont();
                 }
-                ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
                 const char* subs[] = {"Graphics", "Paths", "Safety"};
                 const int next_s = DrawSegmentedControl("set_sub", subs, 3, static_cast<int>(settings_sub),
-                                                        310.0f * s, 36.0f * s, s, fonts.body_bold);
+                                                        370.0f * s, 42.0f * s, s, fonts.body_bold);
                 settings_sub = static_cast<SettingsSubTab>(next_s);
-                ImGui::Dummy(ImVec2(0.0f, 16.0f * s));
+                ImGui::Dummy(ImVec2(0.0f, 18.0f * s));
 
-                const float right_w = 276.0f * s;
-                const float left_w = cw - right_w - 28.0f * s;
+                const float right_w = 340.0f * s;
+                const float left_w = cw - right_w - 30.0f * s;
                 const ImVec2 cols_start = ImGui::GetCursorScreenPos();
 
                 ImGui::BeginGroup();
                 auto begin_row = [&](const char* title, const char* desc, float ctrl_w, float ctrl_h, float& out_ctrl_x, float& out_ctrl_y, float& out_next_y) {
                     const ImVec2 r0 = ImGui::GetCursorPos();
-                    DrawSettingRowHeader(title, desc, left_w - ctrl_w - 22.0f * s, fonts, s);
+                    DrawSettingRowHeader(title, desc, left_w - ctrl_w - 24.0f * s, fonts, s);
                     const float hdr_end_y = ImGui::GetCursorPosY();
                     out_ctrl_x = r0.x + left_w - ctrl_w;
                     out_ctrl_y = r0.y + 4.0f * s;
-                    out_next_y = (std::max)(hdr_end_y, out_ctrl_y + ctrl_h) + 10.0f * s;
+                    out_next_y = (std::max)(hdr_end_y, out_ctrl_y + ctrl_h) + 12.0f * s;
                 };
                 if (settings_sub == SettingsSubTab::kGraphics) {
                     float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                    begin_row("GPU Backend", "Select D3D12 or Vulkan for Blackwall Core.", 190.0f * s, 34.0f * s, cx, cy, ny);
+                    begin_row("GPU Backend", "Select D3D12 or Vulkan for Blackwall Core.", 220.0f * s, 40.0f * s, cx, cy, ny);
                     ImGui::SetCursorPos(ImVec2(cx, cy));
                     const char* bs[] = {"D3D12", "Vulkan"};
-                    edit_gpu_idx = DrawSegmentedControl("s_gpu", bs, 2, edit_gpu_idx, 190.0f * s, 34.0f * s, s, fonts.small);
+                    edit_gpu_idx = DrawSegmentedControl("s_gpu", bs, 2, edit_gpu_idx, 220.0f * s, 40.0f * s, s, fonts.small);
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
                     DrawHairlineDivider(left_w, s);
 
-                    begin_row("Frame Cap", "-1 leaves frame rate uncapped.", 150.0f * s, 32.0f * s, cx, cy, ny);
+                    begin_row("Frame Cap", "-1 leaves frame rate uncapped.", 160.0f * s, 38.0f * s, cx, cy, ny);
                     ImGui::SetCursorPos(ImVec2(cx, cy));
-                    ImGui::SetNextItemWidth(150.0f * s);
+                    ImGui::SetNextItemWidth(160.0f * s);
                     if (ImGui::InputInt("##s_fcap", &edit_frame_cap)) edit_frame_cap = std::clamp(edit_frame_cap, -1, 1000);
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
                     DrawHairlineDivider(left_w, s);
 
-                    begin_row("Pipeline Workers", "0 chooses an automatic thread count.", 150.0f * s, 32.0f * s, cx, cy, ny);
+                    begin_row("Pipeline Workers", "0 chooses an automatic thread count.", 160.0f * s, 38.0f * s, cx, cy, ny);
                     ImGui::SetCursorPos(ImVec2(cx, cy));
-                    ImGui::SetNextItemWidth(150.0f * s);
+                    ImGui::SetNextItemWidth(160.0f * s);
                     if (ImGui::InputInt("##s_pw", &edit_pipeline_workers)) edit_pipeline_workers = std::clamp(edit_pipeline_workers, 0, 128);
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
                     DrawHairlineDivider(left_w, s);
 
-                    begin_row("Compatibility Renderer", "Used when Engine is set to Blackwall Compatibility.", 240.0f * s, 34.0f * s, cx, cy, ny);
+                    begin_row("Compatibility Renderer", "Used when Engine is set to Blackwall Compatibility.", 308.0f * s, 40.0f * s, cx, cy, ny);
                     ImGui::SetCursorPos(ImVec2(cx, cy));
                     const char* rs[] = {"Auto", "Translated", "Native"};
-                    edit_compat_renderer_idx = DrawSegmentedControl("s_cr", rs, 3, edit_compat_renderer_idx, 240.0f * s, 34.0f * s, s, fonts.small);
+                    edit_compat_renderer_idx = DrawSegmentedControl("s_cr", rs, 3, edit_compat_renderer_idx, 308.0f * s, 40.0f * s, s, fonts.small);
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
                 } else if (settings_sub == SettingsSubTab::kPaths) {
                     float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                    begin_row("Game Folder", cfg.package_dir.empty() ? "No package selected yet." : cfg.package_dir.c_str(), 124.0f * s, 34.0f * s, cx, cy, ny);
+                    begin_row("Game Folder", cfg.package_dir.empty() ? "No package selected yet." : cfg.package_dir.c_str(), 148.0f * s, 40.0f * s, cx, cy, ny);
                     ImGui::SetCursorPos(ImVec2(cx, cy));
-                    if (DrawGhostPillButton("s_browse", "Choose...", ImVec2(124.0f * s, 34.0f * s), false, s, fonts.small)) {
+                    if (DrawGhostPillButton("s_browse", "Choose...", ImVec2(148.0f * s, 40.0f * s), false, s, fonts.small)) {
                         SDL_ShowOpenFolderDialog(OnFolderDialogResult, &folder_dialog, window,
                                                  cfg.package_dir.empty() ? nullptr : cfg.package_dir.c_str(), false);
                     }
@@ -1705,25 +1680,25 @@ int main(int argc, char** argv) {
                     DrawHairlineDivider(left_w, s);
 
                     DrawSettingRowHeader("Compatibility Title Exe", "Direct path to the game executable for bwcompat run.", left_w, fonts, s);
-                    ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
+                    ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
                     ImGui::SetNextItemWidth(left_w);
                     ImGui::InputText("##s_cexe", edit_compat_exe, sizeof(edit_compat_exe));
-                    ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+                    ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
                     DrawHairlineDivider(left_w, s);
 
                     DrawSettingRowHeader("Save Root (optional)", "Override default save folder location.", left_w, fonts, s);
-                    ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
+                    ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
                     ImGui::SetNextItemWidth(left_w);
                     ImGui::InputText("##s_save", edit_save_root, sizeof(edit_save_root));
                 } else {
                     float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                    begin_row("Safe Mode", "Launch with conservative runtime settings.", 50.0f * s, 26.0f * s, cx, cy, ny);
+                    begin_row("Safe Mode", "Launch with conservative runtime settings.", 52.0f * s, 28.0f * s, cx, cy, ny);
                     ImGui::SetCursorPos(ImVec2(cx, cy));
                     DrawCapsuleToggle("s_sm", &cfg.safe_mode, s);
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
                     DrawHairlineDivider(left_w, s);
 
-                    begin_row("Auto-Retry Safe Mode", "Automatically retry once in Safe Mode after a crash exit.", 50.0f * s, 26.0f * s, cx, cy, ny);
+                    begin_row("Auto-Retry Safe Mode", "Automatically retry once in Safe Mode after a crash exit.", 52.0f * s, 28.0f * s, cx, cy, ny);
                     ImGui::SetCursorPos(ImVec2(cx, cy));
                     DrawCapsuleToggle("s_asr", &cfg.auto_safe_mode_retry, s);
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
@@ -1734,21 +1709,21 @@ int main(int argc, char** argv) {
                 ImGui::EndGroup();
 
                 // Right summary card.
-                ImGui::SetCursorScreenPos(ImVec2(cols_start.x + left_w + 28.0f * s, cols_start.y));
+                ImGui::SetCursorScreenPos(ImVec2(cols_start.x + left_w + 30.0f * s, cols_start.y));
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
                 ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
-                ImGui::BeginChild("SumCard", ImVec2(right_w, 260.0f * s), ImGuiChildFlags_Borders);
-                ImGui::SetCursorPos(ImVec2(20.0f * s, 18.0f * s));
+                ImGui::BeginChild("SumCard", ImVec2(right_w, 332.0f * s), ImGuiChildFlags_Borders);
+                ImGui::SetCursorPos(ImVec2(22.0f * s, 20.0f * s));
                 ImGui::BeginGroup();
                 ImGui::PushFont(fonts.title);
                 ImGui::TextColored(Rgba(kColWhite), "Summary");
                 ImGui::PopFont();
                 ImGui::PushFont(fonts.small);
-                ImGui::TextColored(Rgba(kColTextMuted), "Changes write to lilith_config.json");
-                ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                ImGui::TextColored(Rgba(kColTextMuted), "Writes to lilith_config.json");
+                ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
                 auto srow = [&](const char* k, const std::string& v) {
                     ImGui::TextColored(Rgba(kColTextMuted), "%s", k);
-                    ImGui::SameLine(right_w - 135.0f * s);
+                    ImGui::SameLine(right_w - 155.0f * s);
                     ImGui::TextColored(Rgba(kColWhite), "%s", v.c_str());
                 };
                 srow("Engine", is_compat ? "Compat" : "Core");
@@ -1758,9 +1733,9 @@ int main(int argc, char** argv) {
                 srow("Workers", edit_pipeline_workers == 0 ? "Auto" : std::to_string(edit_pipeline_workers));
                 srow("Safe mode", cfg.safe_mode ? "On" : "Off");
                 ImGui::PopFont();
-                ImGui::Dummy(ImVec2(0.0f, 16.0f * s));
+                ImGui::Dummy(ImVec2(0.0f, 18.0f * s));
                 ImGui::BeginDisabled(is_running);
-                if (DrawBigPlayButton("s_apply", "Save", ImVec2(right_w - 40.0f * s, 40.0f * s), false, fonts.body_bold, s, true, false)) {
+                if (DrawBigPlayButton("s_apply", "Save", ImVec2(right_w - 44.0f * s, 44.0f * s), false, fonts.body_bold, s, true, false)) {
                     const char* bs[] = {"d3d12", "vulkan"};
                     const char* rs[] = {"auto", "translated", "native"};
                     lilith::LauncherConfig cand = cfg;
@@ -1783,11 +1758,11 @@ int main(int argc, char** argv) {
                 ImGui::PopFont();
                 ImGui::TextColored(Rgba(kColTextMuted),
                                    "Switch between Blackwall Core and Blackwall Compatibility. Saves, shader cache, and logs stay isolated per engine.");
-                ImGui::Dummy(ImVec2(0.0f, 18.0f * s));
+                ImGui::Dummy(ImVec2(0.0f, 20.0f * s));
 
-                const float gap = 20.0f * s;
+                const float gap = 22.0f * s;
                 const float ecw = (cw - gap) * 0.5f;
-                const float ech = 230.0f * s;
+                const float ech = 286.0f * s;
                 auto ecard = [&](int idx, const char* title, const char* sub, const char* desc, const char* exe_name) {
                     const bool active = (cfg.engine == (idx == 1 ? "compatibility" : "blackwall"));
                     const bool installed = !DiscoverSiblingRunner(argc > 0 ? argv[0] : nullptr,
@@ -1797,36 +1772,36 @@ int main(int argc, char** argv) {
                     ImGui::BeginChild(idx == 0 ? "ec_bw" : "ec_cp", ImVec2(ecw, ech), ImGuiChildFlags_Borders);
                     ImDrawList* cdl = ImGui::GetWindowDrawList();
                     const ImVec2 cp = ImGui::GetWindowPos();
-                    DrawChip(cdl, ImVec2(cp.x + 22.0f * s, cp.y + 20.0f * s),
+                    DrawChip(cdl, ImVec2(cp.x + 24.0f * s, cp.y + 22.0f * s),
                              active ? "ACTIVE" : sub, active ? kColCrimsonHot : kColInfo, fonts.small, s);
                     const char* inst_txt = installed ? "INSTALLED" : "MISSING";
                     ImGui::PushFont(fonts.small);
                     const float inst_w = ImGui::CalcTextSize(inst_txt).x + 20.0f * s;
                     ImGui::PopFont();
-                    DrawChip(cdl, ImVec2(cp.x + ecw - 22.0f * s - inst_w, cp.y + 20.0f * s),
+                    DrawChip(cdl, ImVec2(cp.x + ecw - 24.0f * s - inst_w, cp.y + 22.0f * s),
                              inst_txt, installed ? kColOk : kColWarn, fonts.small, s);
 
-                    ImGui::SetCursorPos(ImVec2(22.0f * s, 60.0f * s));
+                    ImGui::SetCursorPos(ImVec2(24.0f * s, 68.0f * s));
                     ImGui::PushFont(fonts.title);
                     ImGui::TextColored(Rgba(kColWhite), "%s", title);
                     ImGui::PopFont();
-                    ImGui::SetCursorPos(ImVec2(22.0f * s, 92.0f * s));
-                    ImGui::PushTextWrapPos(ecw - 22.0f * s);
+                    ImGui::SetCursorPos(ImVec2(24.0f * s, 106.0f * s));
+                    ImGui::PushTextWrapPos(ecw - 24.0f * s);
                     ImGui::TextColored(Rgba(kColTextSub), "%s", desc);
                     ImGui::PopTextWrapPos();
-                    ImGui::SetCursorPos(ImVec2(22.0f * s, ech - 54.0f * s));
+                    ImGui::SetCursorPos(ImVec2(24.0f * s, ech - 62.0f * s));
                     ImGui::BeginDisabled(is_running);
                     if (active) {
                         DrawGhostPillButton(idx == 0 ? "ec_act0" : "ec_act1", "Selected",
-                                            ImVec2(126.0f * s, 36.0f * s), true, s, fonts.small);
+                                            ImVec2(152.0f * s, 42.0f * s), true, s, fonts.small);
                     } else if (DrawBigPlayButton(idx == 0 ? "ec_use0" : "ec_use1", "Use Engine",
-                                                 ImVec2(148.0f * s, 36.0f * s), false, fonts.small, s, false, false)) {
+                                                 ImVec2(176.0f * s, 42.0f * s), false, fonts.small, s, false, false)) {
                         apply_engine(idx);
                     }
                     ImGui::EndDisabled();
                     ImGui::PushFont(fonts.mono);
                     const float ex_w = ImGui::CalcTextSize(exe_name).x;
-                    cdl->AddText(ImVec2(cp.x + ecw - 22.0f * s - ex_w, cp.y + ech - 43.0f * s), Col(kColTextMuted), exe_name);
+                    cdl->AddText(ImVec2(cp.x + ecw - 24.0f * s - ex_w, cp.y + ech - 49.0f * s), Col(kColTextMuted), exe_name);
                     ImGui::PopFont();
                     ImGui::EndChild();
                     ImGui::PopStyleColor(2);
@@ -1840,7 +1815,7 @@ int main(int argc, char** argv) {
                       "Windows D3D12 compatibility runtime with translated and native paths, F1 overlay, and isolated shader cache.",
                       "bwcompat.exe");
 
-                ImGui::Dummy(ImVec2(0.0f, 20.0f * s));
+                ImGui::Dummy(ImVec2(0.0f, 22.0f * s));
                 DrawHairlineDivider(cw, s);
                 ImGui::PushFont(fonts.mono);
                 ImGui::TextColored(Rgba(kColTextMuted), "Active profile folder: %s", profile_dir.string().c_str());
@@ -1851,24 +1826,24 @@ int main(int argc, char** argv) {
                 ImGui::PushFont(fonts.page);
                 ImGui::TextColored(Rgba(kColWhite), "System");
                 ImGui::PopFont();
-                ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
                 const char* ssubs[] = {"Health", "Console"};
                 sys_sub = static_cast<SystemSubTab>(DrawSegmentedControl("sys_sub", ssubs, 2, static_cast<int>(sys_sub),
-                                                                         220.0f * s, 36.0f * s, s, fonts.body_bold));
-                ImGui::Dummy(ImVec2(0.0f, 16.0f * s));
+                                                                         260.0f * s, 42.0f * s, s, fonts.body_bold));
+                ImGui::Dummy(ImVec2(0.0f, 18.0f * s));
 
                 if (sys_sub == SystemSubTab::kHealth) {
-                    const float hw = cw - 300.0f * s;
+                    const float hw = cw - 368.0f * s;
                     auto hrow = [&](const char* label, const std::string& val, std::uint32_t c) {
                         const float ry = ImGui::GetCursorPosY();
                         ImGui::PushFont(fonts.body_bold);
                         ImGui::TextColored(Rgba(kColWhite), "%s", label);
                         ImGui::PopFont();
-                        ImGui::SetCursorPos(ImVec2(170.0f * s, ry));
-                        ImGui::PushTextWrapPos(hw - 6.0f * s);
+                        ImGui::SetCursorPos(ImVec2(210.0f * s, ry));
+                        ImGui::PushTextWrapPos(hw - 8.0f * s);
                         ImGui::TextColored(Rgba(c), "%s", val.c_str());
                         ImGui::PopTextWrapPos();
-                        ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                        ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
                         DrawHairlineDivider(hw, s);
                     };
                     hrow("GPU Adapter", gpu_label + (gpu_vram.empty() ? "" : ("  (" + gpu_vram + ")")), kColTextSub);
@@ -1877,19 +1852,20 @@ int main(int argc, char** argv) {
                     hrow("Runner Binary", runner_ok ? cfg.runner_path : "Missing", runner_ok ? kColOk : kColFail);
                     hrow("Profile Isolation", profile_dir.filename().string(), kColInfo);
 
-                    ImGui::SetCursorPos(ImVec2(hw + 28.0f * s, 108.0f * s));
+                    ImGui::SetCursorPos(ImVec2(hw + 30.0f * s, 124.0f * s));
                     ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
-                    ImGui::BeginChild("HelpBox", ImVec2(272.0f * s, 224.0f * s), ImGuiChildFlags_Borders);
-                    ImGui::SetCursorPos(ImVec2(20.0f * s, 18.0f * s));
+                    ImGui::BeginChild("HelpBox", ImVec2(336.0f * s, 304.0f * s), ImGuiChildFlags_Borders);
+                    ImGui::SetCursorPos(ImVec2(22.0f * s, 20.0f * s));
                     ImGui::BeginGroup();
                     ImGui::PushFont(fonts.title);
                     ImGui::TextColored(Rgba(kColWhite), "Diagnostics");
                     ImGui::PopFont();
-                    ImGui::PushTextWrapPos(250.0f * s);
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
+                    ImGui::PushTextWrapPos(312.0f * s);
                     ImGui::TextColored(Rgba(kColTextMuted), "Export a redacted local zip containing logs, config, and doctor output.");
                     ImGui::PopTextWrapPos();
-                    ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
-                    if (DrawGhostPillButton("sys_zip", "Export Support Zip", ImVec2(228.0f * s, 36.0f * s), false, s, fonts.small)) {
+                    ImGui::Dummy(ImVec2(0.0f, 16.0f * s));
+                    if (DrawGhostPillButton("sys_zip", "Export Support Zip", ImVec2(288.0f * s, 42.0f * s), false, s, fonts.small)) {
                         std::filesystem::path zp, bd;
                         std::string err, doc_raw;
                         { std::lock_guard<std::mutex> lock(doctor_state.mutex); doc_raw = doctor_state.raw_json; }
@@ -1903,8 +1879,8 @@ int main(int argc, char** argv) {
                             show_toast("Export failed", kColFail);
                         }
                     }
-                    ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
-                    if (DrawGhostPillButton("sys_logs", "Open Logs Folder", ImVec2(228.0f * s, 36.0f * s), false, s, fonts.small)) {
+                    ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                    if (DrawGhostPillButton("sys_logs", "Open Logs Folder", ImVec2(288.0f * s, 42.0f * s), false, s, fonts.small)) {
                         OpenDirectoryInExplorer(std::filesystem::path(cfg.data_root) / "logs");
                     }
                     ImGui::EndGroup();
@@ -1913,16 +1889,16 @@ int main(int argc, char** argv) {
                 } else {
                     const char* flt[] = {"All", "Warnings", "Errors"};
                     console_filter = static_cast<ConsoleFilter>(DrawSegmentedControl("con_flt", flt, 3, static_cast<int>(console_filter),
-                                                                                      260.0f * s, 32.0f * s, s, fonts.small));
-                    ImGui::SameLine(cw - 196.0f * s);
-                    if (DrawGhostPillButton("con_clr", "Clear", ImVec2(80.0f * s, 32.0f * s), false, s, fonts.small)) log_buffer.Clear();
-                    ImGui::SameLine(0.0f, 8.0f * s);
-                    if (DrawGhostPillButton("con_op", "Open Logs", ImVec2(104.0f * s, 32.0f * s), false, s, fonts.small)) {
+                                                                                      330.0f * s, 38.0f * s, s, fonts.small));
+                    ImGui::SameLine(cw - 244.0f * s);
+                    if (DrawGhostPillButton("con_clr", "Clear", ImVec2(96.0f * s, 38.0f * s), false, s, fonts.small)) log_buffer.Clear();
+                    ImGui::SameLine(0.0f, 10.0f * s);
+                    if (DrawGhostPillButton("con_op", "Open Logs", ImVec2(136.0f * s, 38.0f * s), false, s, fonts.small)) {
                         OpenDirectoryInExplorer(std::filesystem::path(cfg.data_root) / "logs");
                     }
-                    ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+                    ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
                     ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x09090DFFU, 0.94f));
-                    ImGui::BeginChild("LogPane", ImVec2(cw, ch - 142.0f * s), ImGuiChildFlags_Borders);
+                    ImGui::BeginChild("LogPane", ImVec2(cw, ch - 166.0f * s), ImGuiChildFlags_Borders);
                     ImGui::PushFont(fonts.mono);
                     const auto entries = log_buffer.Snapshot();
                     for (const auto& e : entries) {
@@ -1946,24 +1922,25 @@ int main(int argc, char** argv) {
                 ImGui::TextColored(Rgba(kColWhite), "Tools");
                 ImGui::PopFont();
                 ImGui::TextColored(Rgba(kColTextMuted), "Shader preparation, folders, and resolved command preview.");
-                ImGui::Dummy(ImVec2(0.0f, 16.0f * s));
+                ImGui::Dummy(ImVec2(0.0f, 18.0f * s));
 
-                const float gap = 18.0f * s;
+                const float gap = 20.0f * s;
                 const float tw = (cw - gap) * 0.5f;
-                const float th = 128.0f * s;
+                const float th = 172.0f * s;
                 auto tcard = [&](const char* cid, const char* title, const char* desc, const char* btn, auto fn) {
                     ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
                     ImGui::BeginChild(cid, ImVec2(tw, th), ImGuiChildFlags_Borders);
-                    ImGui::SetCursorPos(ImVec2(20.0f * s, 16.0f * s));
+                    ImGui::SetCursorPos(ImVec2(22.0f * s, 18.0f * s));
                     ImGui::BeginGroup();
                     ImGui::PushFont(fonts.title);
                     ImGui::TextColored(Rgba(kColWhite), "%s", title);
                     ImGui::PopFont();
-                    ImGui::PushTextWrapPos(tw - 20.0f * s);
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
+                    ImGui::PushTextWrapPos(tw - 24.0f * s);
                     ImGui::TextColored(Rgba(kColTextMuted), "%s", desc);
                     ImGui::PopTextWrapPos();
-                    ImGui::SetCursorPos(ImVec2(20.0f * s, th - 48.0f * s));
-                    if (DrawGhostPillButton(btn, btn, ImVec2(168.0f * s, 32.0f * s), false, s, fonts.small)) fn();
+                    ImGui::SetCursorPos(ImVec2(22.0f * s, th - 58.0f * s));
+                    if (DrawGhostPillButton(btn, btn, ImVec2(192.0f * s, 40.0f * s), false, s, fonts.small)) fn();
                     ImGui::EndGroup();
                     ImGui::EndChild();
                     ImGui::PopStyleColor();
@@ -1984,19 +1961,20 @@ int main(int argc, char** argv) {
                 const std::filesystem::path logs_dir = std::filesystem::path(cfg.data_root) / "logs";
                 const lilith::StageCommand prev = lilith::BuildStageCommand(lilith::LaunchStage::kPlay, cfg, {}, false, logs_dir);
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x09090DFFU, 0.94f));
-                ImGui::BeginChild("t_cmd", ImVec2(cw, 136.0f * s), ImGuiChildFlags_Borders);
-                ImGui::SetCursorPos(ImVec2(20.0f * s, 16.0f * s));
+                ImGui::BeginChild("t_cmd", ImVec2(cw, 172.0f * s), ImGuiChildFlags_Borders);
+                ImGui::SetCursorPos(ImVec2(22.0f * s, 18.0f * s));
                 ImGui::BeginGroup();
                 ImGui::PushFont(fonts.small);
                 ImGui::TextColored(Rgba(kColTextMuted), "RESOLVED PLAY COMMAND");
                 ImGui::PopFont();
+                ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
                 ImGui::PushFont(fonts.mono);
                 ImGui::PushTextWrapPos(cw - 24.0f * s);
                 ImGui::TextColored(Rgba(kColWhite), "%s", prev.command_line.c_str());
                 ImGui::PopTextWrapPos();
                 ImGui::PopFont();
-                ImGui::SetCursorPos(ImVec2(20.0f * s, 88.0f * s));
-                if (DrawGhostPillButton("t_copy", "Copy Command", ImVec2(148.0f * s, 32.0f * s), false, s, fonts.small)) {
+                ImGui::SetCursorPos(ImVec2(22.0f * s, 114.0f * s));
+                if (DrawGhostPillButton("t_copy", "Copy Command", ImVec2(182.0f * s, 40.0f * s), false, s, fonts.small)) {
                     SDL_SetClipboardText(prev.command_line.c_str());
                     show_toast("Command copied", kColInfo);
                 }
@@ -2015,19 +1993,19 @@ int main(int argc, char** argv) {
             bg->AddLine(ImVec2(w0.x, bar_y), ImVec2(w1.x, bar_y), Col(kColWhite, 0.10f), 1.0f);
             ImGui::PushFont(fonts.small);
             bg->AddText(ImVec2(w0.x + edge_x, bar_y + 20.0f * s), Col(kColWhite), ("v" + std::string(lilith::kVersionString)).c_str());
-            bg->AddText(ImVec2(w0.x + edge_x, bar_y + 38.0f * s), Col(kColTextMuted), status_headline.c_str());
+            bg->AddText(ImVec2(w0.x + edge_x, bar_y + 44.0f * s), Col(kColTextMuted), status_headline.c_str());
             const std::string sum_str = std::string(is_compat ? "Blackwall Compatibility" : "Blackwall Core") +
                                         "  ·  " + (is_compat ? cfg.compat_renderer : cfg.gpu_backend) +
                                         (pkg_ok ? ("  ·  " + DerivePackageTitle(cfg.package_dir)) : "");
-            bg->AddText(ImVec2(w0.x + edge_x + 150.0f * s, bar_y + 28.0f * s), Col(kColTextSub), sum_str.c_str());
+            bg->AddText(ImVec2(w0.x + edge_x + 195.0f * s, bar_y + 32.0f * s), Col(kColTextSub), sum_str.c_str());
             ImGui::PopFont();
-            ImGui::SetCursorScreenPos(ImVec2(w1.x - edge_x - 166.0f * s, bar_y + 15.0f * s));
+            ImGui::SetCursorScreenPos(ImVec2(w1.x - edge_x - 190.0f * s, bar_y + 18.0f * s));
             if (!is_running) {
-                if (DrawBigPlayButton("dock_play", "Play", ImVec2(166.0f * s, 42.0f * s), false, fonts.body_bold, s, false)) {
+                if (DrawBigPlayButton("dock_play", "Play", ImVec2(190.0f * s, 48.0f * s), false, fonts.body_bold, s, false)) {
                     trigger_play();
                 }
             } else {
-                if (DrawBigPlayButton("dock_stop", "Stop", ImVec2(166.0f * s, 42.0f * s), true, fonts.body_bold, s, false)) {
+                if (DrawBigPlayButton("dock_stop", "Stop", ImVec2(190.0f * s, 48.0f * s), true, fonts.body_bold, s, false)) {
                     child_runner.RequestStop(2000);
                 }
             }
@@ -2038,12 +2016,12 @@ int main(int argc, char** argv) {
             ImDrawList* fdl = ImGui::GetForegroundDrawList();
             ImGui::PushFont(fonts.small);
             const ImVec2 ts = ImGui::CalcTextSize(toast_text.c_str());
-            const float tw = ts.x + 30.0f * s;
-            const float th = ts.y + 14.0f * s;
-            const ImVec2 t0(w1.x - edge_x - tw, w0.y + 68.0f * s);
+            const float tw = ts.x + 32.0f * s;
+            const float th = ts.y + 16.0f * s;
+            const ImVec2 t0(w1.x - edge_x - tw, w0.y + 80.0f * s);
             fdl->AddRectFilled(t0, ImVec2(t0.x + tw, t0.y + th), Col(0x16161EFFU, 0.96f), th * 0.5f);
             fdl->AddRect(t0, ImVec2(t0.x + tw, t0.y + th), Col(toast_col, 0.72f), th * 0.5f, 0, 1.0f);
-            fdl->AddText(ImVec2(t0.x + 15.0f * s, t0.y + 7.0f * s), Col(toast_col), toast_text.c_str());
+            fdl->AddText(ImVec2(t0.x + 16.0f * s, t0.y + 8.0f * s), Col(toast_col), toast_text.c_str());
             ImGui::PopFont();
         }
 
@@ -2059,6 +2037,8 @@ int main(int argc, char** argv) {
     if (doctor_thread.joinable()) doctor_thread.join();
     if (win_events_thread.joinable()) win_events_thread.join();
 
+    if (logo_tex != nullptr) SDL_DestroyTexture(logo_tex);
+    if (icon_tex != nullptr) SDL_DestroyTexture(icon_tex);
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();

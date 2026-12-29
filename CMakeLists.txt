@@ -112,6 +112,7 @@ if(LILITH_BUILD_GUI)
         src/main.cpp
     )
     if(WIN32)
+        set(LILITH_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/lilith-launcher.ico")
         configure_file(
             "${CMAKE_CURRENT_SOURCE_DIR}/lilith.rc.in"
             "${CMAKE_CURRENT_BINARY_DIR}/lilith.rc"
@@ -124,6 +125,7 @@ if(LILITH_BUILD_GUI)
     endif()
 
     add_executable(lilith ${LILITH_SOURCES})
+    set_target_properties(lilith PROPERTIES OUTPUT_NAME "lilith-launcher")
     target_link_libraries(lilith PRIVATE
         lilith_core
         lilith_imgui
