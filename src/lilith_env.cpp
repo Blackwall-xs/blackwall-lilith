@@ -68,19 +68,31 @@ bool IsManagedSwitch(std::string_view key) {
 bool IsManagedCompatSwitch(std::string_view key) {
     static const char* const kCompatSwitches[] = {
         "BWCOMPAT_ENGINE",
+        "BWCOMPAT_CONSOLE",
         "BWCOMPAT_GAME_DIR",
         "BWCOMPAT_CACHE_DIR",
         "BWCOMPAT_DATA_DIR",
+        "BWCOMPAT_MODS_DIR",
         "BWCOMPAT_FRAME_RATE",
         "BWCOMPAT_RESOLUTION",
         "BWCOMPAT_DISPLAY_MODE",
         "BWCOMPAT_VSYNC",
+        "BWCOMPAT_NO_TEARING",
         "BWCOMPAT_HDR",
         "BWCOMPAT_HDR_PAPER_WHITE",
         "BWCOMPAT_HDR_PEAK_NITS",
         "BWCOMPAT_ULTRAWIDE",
+        "BWCOMPAT_SKIP_INTRO",
+        "BWCOMPAT_FAST_STARTUP",
+        "BWCOMPAT_HIDE_PIPELINE_BANNER",
+        "BWCOMPAT_PERF_OVERLAY",
+        "BWCOMPAT_GAME_LANGUAGE",
         "BWCOMPAT_UPSCALER",
         "BWCOMPAT_UPSCALER_SCALE",
+        "BWCOMPAT_DLSS_PRESET",
+        "BWCOMPAT_RR_PRESET",
+        "BWCOMPAT_DLSS_INT8",
+        "BWCOMPAT_DLSS_INT8_FG_ENGINE",
         "BWCOMPAT_SHARPENING",
         "BWCOMPAT_SHARPENER",
         "BWCOMPAT_FRAME_GENERATION",
@@ -96,17 +108,39 @@ bool IsManagedCompatSwitch(std::string_view key) {
         "BWCOMPAT_TRAFFIC_DENSITY",
         "BWCOMPAT_DEPTH_OF_FIELD",
         "BWCOMPAT_VIGNETTE",
+        "BWCOMPAT_AIM_VIGNETTE",
+        "BWCOMPAT_DARK_EDGES",
         "BWCOMPAT_HEAT_HAZE",
         "BWCOMPAT_YELLOW_FILTER",
         "BWCOMPAT_RAIN_FIX",
+        "BWCOMPAT_WEATHER_FIX",
+        "BWCOMPAT_SHADOW_FIX",
+        "BWCOMPAT_KILLS_GO_ON",
+        "BWCOMPAT_RDNA2_BENT_CONES",
+        "BWCOMPAT_RDNA2_NIGHT_SHADOWS",
+        "BWCOMPAT_FOG_FILTER",
+        "BWCOMPAT_STEADY_INDIRECT_LIGHT",
+        "BWCOMPAT_RT_FAR_OBJECTS",
         "BWCOMPAT_FIRST_PERSON",
         "BWCOMPAT_ASYNC_COMPUTE",
         "BWCOMPAT_LARGE_PAGES",
         "BWCOMPAT_CACHE_MAX_GB",
+        "BWCOMPAT_STREAM_BUDGET_MB",
+        "BWCOMPAT_CARD_BUDGET_MB",
+        "BWCOMPAT_KEPT_MIPS_MB",
+        "BWCOMPAT_DSTORAGE_CACHE_GB",
         "BWCOMPAT_AUDIO_HEADPHONES",
+        "BWCOMPAT_MNK",
         "BWCOMPAT_DS_HAPTICS",
         "BWCOMPAT_DS_TRIGGERS",
         "BWCOMPAT_DS_TOUCHPAD",
+        "BWCOMPAT_DS_SPEAKER",
+        "BWCOMPAT_DS_LIGHTBAR",
+        "BWCOMPAT_DS_PS5_FEEL",
+        "BWCOMPAT_XBOX_LED",
+        "BWCOMPAT_IMPULSE_TRIGGERS",
+        "BWCOMPAT_ACHIEVEMENTS",
+        "BWCOMPAT_ACHIEVEMENT_TOASTS",
     };
     for (const char* name : kCompatSwitches) {
         if (EqualsCaseInsensitive(key, name)) {
@@ -294,9 +328,24 @@ EnvBuildResult BuildChildEnvironment(
                 result.env.emplace_back(key, "1");
             }
         };
+        auto emit_tri_01 = [&](const char* key, const std::string& val) {
+            if (val == "on") result.env.emplace_back(key, "1");
+            else if (val == "off") result.env.emplace_back(key, "0");
+        };
+        if (cfg.compat_console == "series-s") {
+            result.env.emplace_back("BWCOMPAT_CONSOLE", "series-s");
+        }
+        if (!cfg.compat_mods_dir.empty()) {
+            result.env.emplace_back("BWCOMPAT_MODS_DIR", cfg.compat_mods_dir);
+        }
         emit_if_not("BWCOMPAT_RESOLUTION", cfg.compat_resolution, "auto");
         emit_if_not("BWCOMPAT_DISPLAY_MODE", cfg.compat_display_mode, "auto");
         emit_if_not("BWCOMPAT_VSYNC", cfg.compat_vsync, "auto");
+        if (cfg.compat_allow_tearing == "off") {
+            result.env.emplace_back("BWCOMPAT_NO_TEARING", "1");
+        } else if (cfg.compat_allow_tearing == "on") {
+            result.env.emplace_back("BWCOMPAT_NO_TEARING", "0");
+        }
         emit_if_not("BWCOMPAT_HDR", cfg.compat_hdr, "off");
         if (cfg.compat_hdr_paper_white > 0) {
             result.env.emplace_back("BWCOMPAT_HDR_PAPER_WHITE", std::to_string(cfg.compat_hdr_paper_white));
@@ -305,8 +354,19 @@ EnvBuildResult BuildChildEnvironment(
             result.env.emplace_back("BWCOMPAT_HDR_PEAK_NITS", std::to_string(cfg.compat_hdr_peak_nits));
         }
         emit_bool("BWCOMPAT_ULTRAWIDE", cfg.compat_ultrawide);
+        emit_tri_01("BWCOMPAT_SKIP_INTRO", cfg.compat_skip_intro);
+        emit_tri_01("BWCOMPAT_FAST_STARTUP", cfg.compat_fast_startup);
+        emit_bool("BWCOMPAT_HIDE_PIPELINE_BANNER", cfg.compat_hide_pipeline_banner);
+        emit_bool("BWCOMPAT_PERF_OVERLAY", cfg.compat_perf_overlay);
+        emit_if_not("BWCOMPAT_GAME_LANGUAGE", cfg.compat_game_language, "auto");
         emit_if_not("BWCOMPAT_UPSCALER", cfg.compat_upscaler, "off");
         emit_if_not("BWCOMPAT_UPSCALER_SCALE", cfg.compat_upscaler_mode, "auto");
+        emit_if_not("BWCOMPAT_DLSS_PRESET", cfg.compat_dlss_preset, "default");
+        emit_if_not("BWCOMPAT_RR_PRESET", cfg.compat_rr_preset, "default");
+        emit_if_not("BWCOMPAT_DLSS_INT8", cfg.compat_dlss_int8, "off");
+        if (cfg.compat_dlss_int8 != "off" && cfg.compat_dlss_int8_fg_engine == "xess") {
+            result.env.emplace_back("BWCOMPAT_DLSS_INT8_FG_ENGINE", "xess");
+        }
         emit_if_not("BWCOMPAT_SHARPENING", cfg.compat_sharpening, "auto");
         if (cfg.compat_sharpener != "rcas" && !cfg.compat_sharpener.empty()) {
             result.env.emplace_back("BWCOMPAT_SHARPENER", cfg.compat_sharpener);
@@ -324,19 +384,51 @@ EnvBuildResult BuildChildEnvironment(
         emit_if_not("BWCOMPAT_TRAFFIC_DENSITY", cfg.compat_traffic_density, "auto");
         emit_if_not("BWCOMPAT_DEPTH_OF_FIELD", cfg.compat_depth_of_field, "auto");
         emit_if_not("BWCOMPAT_VIGNETTE", cfg.compat_vignette, "auto");
+        emit_if_not("BWCOMPAT_AIM_VIGNETTE", cfg.compat_aim_vignette, "auto");
+        emit_if_not("BWCOMPAT_DARK_EDGES", cfg.compat_dark_edges, "auto");
         emit_if_not("BWCOMPAT_HEAT_HAZE", cfg.compat_heat_haze, "auto");
         emit_if_not("BWCOMPAT_YELLOW_FILTER", cfg.compat_yellow_filter, "auto");
         emit_if_not("BWCOMPAT_RAIN_FIX", cfg.compat_rain_fix, "auto");
+        emit_tri_01("BWCOMPAT_WEATHER_FIX", cfg.compat_weather_fix);
+        emit_bool("BWCOMPAT_SHADOW_FIX", cfg.compat_shadow_fix);
+        if (cfg.compat_amd_foliage_fix) {
+            result.env.emplace_back("BWCOMPAT_KILLS_GO_ON", "all");
+        }
+        emit_tri_01("BWCOMPAT_RDNA2_BENT_CONES", cfg.compat_rdna2_shadow_fix);
+        emit_tri_01("BWCOMPAT_RDNA2_NIGHT_SHADOWS", cfg.compat_rdna2_shadow_fix);
+        emit_tri_01("BWCOMPAT_FOG_FILTER", cfg.compat_fog_filter);
+        emit_bool("BWCOMPAT_STEADY_INDIRECT_LIGHT", cfg.compat_steady_light);
+        emit_bool("BWCOMPAT_RT_FAR_OBJECTS", cfg.compat_rt_far_objects);
         emit_bool("BWCOMPAT_FIRST_PERSON", cfg.compat_first_person);
         emit_if_not("BWCOMPAT_ASYNC_COMPUTE", cfg.compat_async_compute, "auto");
         emit_bool("BWCOMPAT_LARGE_PAGES", cfg.compat_large_pages);
         if (cfg.compat_cache_max_gb > 0) {
             result.env.emplace_back("BWCOMPAT_CACHE_MAX_GB", std::to_string(cfg.compat_cache_max_gb));
         }
+        if (cfg.compat_stream_budget_mb > 0) {
+            result.env.emplace_back("BWCOMPAT_STREAM_BUDGET_MB", std::to_string(cfg.compat_stream_budget_mb));
+        }
+        if (cfg.compat_card_budget_mb > 0) {
+            result.env.emplace_back("BWCOMPAT_CARD_BUDGET_MB", std::to_string(cfg.compat_card_budget_mb));
+        }
+        if (cfg.compat_kept_mips_mb > 0) {
+            result.env.emplace_back("BWCOMPAT_KEPT_MIPS_MB", std::to_string(cfg.compat_kept_mips_mb));
+        }
+        if (cfg.compat_dstorage_cache_gb > 0) {
+            result.env.emplace_back("BWCOMPAT_DSTORAGE_CACHE_GB", std::to_string(cfg.compat_dstorage_cache_gb));
+        }
         emit_if_not("BWCOMPAT_AUDIO_HEADPHONES", cfg.compat_audio_headphones, "auto");
+        emit_tri_01("BWCOMPAT_MNK", cfg.compat_mnk);
         emit_if_not("BWCOMPAT_DS_HAPTICS", cfg.compat_ds_haptics, "auto");
         emit_if_not("BWCOMPAT_DS_TRIGGERS", cfg.compat_ds_triggers, "auto");
         emit_if_not("BWCOMPAT_DS_TOUCHPAD", cfg.compat_ds_touchpad, "auto");
+        emit_if_not("BWCOMPAT_DS_SPEAKER", cfg.compat_ds_speaker, "auto");
+        emit_if_not("BWCOMPAT_DS_LIGHTBAR", cfg.compat_ds_lightbar, "auto");
+        emit_if_not("BWCOMPAT_DS_PS5_FEEL", cfg.compat_ds_ps5_feel, "auto");
+        emit_if_not("BWCOMPAT_XBOX_LED", cfg.compat_xbox_led, "auto");
+        emit_tri_01("BWCOMPAT_IMPULSE_TRIGGERS", cfg.compat_xbox_triggers);
+        emit_tri_01("BWCOMPAT_ACHIEVEMENTS", cfg.compat_achievements);
+        emit_tri_01("BWCOMPAT_ACHIEVEMENT_TOASTS", cfg.compat_achievement_toasts);
         (void)unclean_end_dir;
     } else {
         // Write back non-default managed switches only (ENV-2).
@@ -401,7 +493,15 @@ StageCommand BuildStageCommand(
                 cmd.args.push_back("--unimplemented");
                 cmd.args.push_back("trap");
                 cmd.args.push_back("--console");
-                cmd.args.push_back("series-x");
+                cmd.args.push_back(cfg.compat_console == "series-s" ? "series-s" : "series-x");
+                if (cfg.compat_stream_budget_mb > 0) {
+                    cmd.args.push_back("--stream-budget");
+                    cmd.args.push_back(std::to_string(cfg.compat_stream_budget_mb));
+                }
+                if (cfg.compat_card_budget_mb > 0) {
+                    cmd.args.push_back("--card-budget");
+                    cmd.args.push_back(std::to_string(cfg.compat_card_budget_mb));
+                }
                 cmd.below_normal_priority = false;
                 break;
             }

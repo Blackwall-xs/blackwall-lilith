@@ -58,18 +58,29 @@ struct LauncherConfig {
     std::string last_warmup_env_hash;
     std::string last_warmup_utc;
 
-    // Compatibility engine: Display & HDR
+    // Compatibility engine: Console, Display, Startup & HDR
+    std::string compat_console = "series-x";
     std::string compat_resolution = "auto";
     std::string compat_display_mode = "auto";
     std::string compat_vsync = "auto";
+    std::string compat_allow_tearing = "auto";
     std::string compat_hdr = "off";
     int compat_hdr_paper_white = 0;   // 0 = runtime default (150 nits), else 80..500
     int compat_hdr_peak_nits = 0;     // 0 = auto, else 200..4000
     bool compat_ultrawide = false;
+    std::string compat_skip_intro = "auto";
+    std::string compat_fast_startup = "auto";
+    bool compat_hide_pipeline_banner = false;
+    bool compat_perf_overlay = false;
+    std::string compat_game_language = "auto";
 
     // Compatibility engine: Upscaling & Frame Generation
     std::string compat_upscaler = "off";
     std::string compat_upscaler_mode = "auto";
+    std::string compat_dlss_preset = "default";
+    std::string compat_rr_preset = "default";
+    std::string compat_dlss_int8 = "off";
+    std::string compat_dlss_int8_fg_engine = "dlss";
     std::string compat_sharpening = "auto";
     std::string compat_sharpener = "rcas";
     std::string compat_frame_generation = "off";
@@ -78,7 +89,7 @@ struct LauncherConfig {
     std::string compat_ray_reconstruction = "off";
     bool compat_max_rt = false;
 
-    // Compatibility engine: Quality & World
+    // Compatibility engine: Quality, World & GPU Fixes
     std::string compat_texture_detail = "full";
     bool compat_aniso_16 = false;
     bool compat_full_reflections = false;
@@ -87,23 +98,48 @@ struct LauncherConfig {
     std::string compat_traffic_density = "auto";
     std::string compat_depth_of_field = "auto";
     std::string compat_vignette = "auto";
+    std::string compat_aim_vignette = "auto";
+    std::string compat_dark_edges = "auto";
     std::string compat_heat_haze = "auto";
     std::string compat_yellow_filter = "auto";
     std::string compat_rain_fix = "auto";
+    std::string compat_weather_fix = "auto";
+    bool compat_shadow_fix = false;
+    bool compat_amd_foliage_fix = false;
+    std::string compat_rdna2_shadow_fix = "auto";
+    std::string compat_fog_filter = "auto";
+    bool compat_steady_light = false;
+    bool compat_rt_far_objects = false;
     bool compat_first_person = false;
 
-    // Compatibility engine: Performance, Audio & Controller
+    // Compatibility engine: Memory, Performance, Audio, Controller & Mods
     std::string compat_async_compute = "auto";
     bool compat_large_pages = false;
-    int compat_cache_max_gb = 0;      // 0 = unlimited, else 1..200
+    int compat_cache_max_gb = 0;         // 0 = unlimited, else 1..200
+    int compat_stream_budget_mb = 0;     // 0 = auto, else 512..65536
+    int compat_card_budget_mb = 0;       // 0 = auto, else 512..65536
+    int compat_kept_mips_mb = 0;         // 0 = auto, else 64..16384
+    int compat_dstorage_cache_gb = 0;    // 0 = auto, else 1..200
     std::string compat_audio_headphones = "auto";
+    std::string compat_mnk = "auto";
     std::string compat_ds_haptics = "auto";
     std::string compat_ds_triggers = "auto";
     std::string compat_ds_touchpad = "auto";
+    std::string compat_ds_speaker = "auto";
+    std::string compat_ds_lightbar = "auto";
+    std::string compat_ds_ps5_feel = "auto";
+    std::string compat_xbox_led = "auto";
+    std::string compat_xbox_triggers = "auto";
+    std::string compat_achievements = "auto";
+    std::string compat_achievement_toasts = "auto";
+    std::string compat_mods_dir;
 
     // LC-1: Unknown keys preserved in memory and round-tripped on save.
     std::vector<std::pair<std::string, json::Value>> unknown_fields;
 };
+
+// Applies a named Compatibility graphics preset ("default", "series-s", "series-x", "ps5-pro").
+void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id);
 
 struct ConfigLoadResult {
     bool ok = false;
