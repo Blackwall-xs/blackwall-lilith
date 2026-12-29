@@ -37,6 +37,7 @@ add_library(lilith_core STATIC
     src/lilith_import.cpp
     src/lilith_i18n.cpp
     src/lilith_compat_ini.cpp
+    src/lilith_multiplayer.cpp
 )
 if(WIN32)
     target_link_libraries(lilith_core PUBLIC winhttp shell32)

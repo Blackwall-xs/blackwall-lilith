@@ -6,6 +6,7 @@
 #include "lilith_config.hpp"
 #include "lilith_i18n.hpp"
 #include "lilith_import.hpp"
+#include "lilith_multiplayer.hpp"
 #include "lilith_diag.hpp"
 #include "lilith_env.hpp"
 #include "lilith_runner.hpp"
@@ -72,6 +73,7 @@ enum class TopTab {
     kSystem = 4,
     kTools = 5,
     kEngines = 6,
+    kMultiplayer = 7,
 };
 
 enum class SettingsSubTab {
@@ -1182,6 +1184,22 @@ int main(int argc, char** argv) {
     std::vector<lilith::WindowsEventRecord> last_win_events;
     std::thread win_events_thread;
 
+    // FasterMP multiplayer tab state.
+    std::mutex mp_mutex;
+    std::vector<lilith::FasterMpServer> mp_servers;
+    std::atomic<bool> mp_loading{false};
+    std::atomic<bool> mp_installing{false};
+    bool mp_loaded_once = false;
+    bool mp_failed = false;
+    std::string mp_error;
+    std::string mp_status;
+    char mp_name[32] = {};
+    bool mp_name_loaded = false;
+    char mp_search[128] = {};
+    std::string mp_chosen;  // "" = choose in game with F8, else "<mode> <join>"
+    std::thread mp_servers_thread;
+    std::thread mp_install_thread;
+
     {
         const std::filesystem::path startup_logs_dir = std::filesystem::path(cfg.data_root) / "logs";
         const lilith::UncleanEndMarkerInfo prev_marker = lilith::ReadUncleanEndMarker(startup_logs_dir);
@@ -1741,7 +1759,7 @@ int main(int argc, char** argv) {
                         idx == 1 ? "Starting with Blackwall Compatibility" : "Starting with Blackwall Core");
     };
 
-    auto trigger_play = [&]() {
+    auto trigger_play = [&](bool play_online = false) {
         inline_error_banner.clear();
         std::vector<std::string> errs;
         lilith::ConfigValidationOptions play_opts = val_opts;
@@ -1765,8 +1783,11 @@ int main(int argc, char** argv) {
         unclean_prev_banner = false;
         std::string marker_err;
         lilith::WriteUncleanEndMarker(logs_dir, lilith::CurrentUtcTimestampCompact(), cfg.safe_mode, marker_err);
-        const lilith::EnvBuildResult env_res =
+        lilith::EnvBuildResult env_res =
             lilith::BuildChildEnvironment(cfg, lilith::CaptureProcessEnvironment(), logs_dir);
+        if (play_online) {
+            lilith::ApplyOnlinePlayEnv(env_res, lilith::HasFasterMpJoinFile());
+        }
         const lilith::StageCommand cmd =
             lilith::BuildStageCommand(lilith::LaunchStage::kPlay, cfg, {}, false, logs_dir);
         std::string spawn_err;
@@ -1774,7 +1795,8 @@ int main(int argc, char** argv) {
             active_run_is_play = true;
             play_started_ticks_ms = SDL_GetTicks();
             progress_fraction = 0.25f;
-            progress_label = cfg.safe_mode ? "Running (Safe Mode)..." : "Running...";
+            progress_label = play_online ? "Running (Online)..."
+                                         : (cfg.safe_mode ? "Running (Safe Mode)..." : "Running...");
             if (cfg.compat_auto_minimize) {
                 SDL_MinimizeWindow(window);
             }
@@ -2255,26 +2277,28 @@ int main(int argc, char** argv) {
         };
 
         // Centered capsule navigation bar (hidden during first-time setup and engine picker).
-        const char* nav_labels[] = {Tr("Play"), Tr("Settings"), Tr("Saves"), Tr("Mods"), Tr("System")};
+        const char* nav_labels[] = {Tr("Play"), Tr("Settings"), Tr("Saves"), Tr("Mods"), Tr("Multiplayer"), Tr("System")};
+        const TopTab nav_tabs[] = {TopTab::kPlay, TopTab::kSettings, TopTab::kSaves, TopTab::kMods, TopTab::kMultiplayer, TopTab::kSystem};
         const float pill_h = 46.0f * s;
-        float max_nav_w = 96.0f * s;
+        float max_nav_w = 92.0f * s;
         ImGui::PushFont(fonts.body_bold);
-        for (int i = 0; i < 5; ++i) {
-            max_nav_w = (std::max)(max_nav_w, ImGui::CalcTextSize(nav_labels[i]).x + 36.0f * s);
+        for (int i = 0; i < 6; ++i) {
+            max_nav_w = (std::max)(max_nav_w, ImGui::CalcTextSize(nav_labels[i]).x + 28.0f * s);
         }
         ImGui::PopFont();
-        const float pill_w = std::clamp(max_nav_w * 5.0f + 8.0f * s, 576.0f * s, 860.0f * s);
+        const float pill_w = std::clamp(max_nav_w * 6.0f + 8.0f * s, 660.0f * s, (std::min)(980.0f * s, W - 380.0f * s));
         const float pill_x = w0.x + (W - pill_w) * 0.5f;
         const float pill_y = w0.y + 15.0f * s;
         if (show_chrome) {
-            const int cur_nav = (active_tab == TopTab::kEngines || active_tab == TopTab::kTools)
-                                    ? -1
-                                    : static_cast<int>(active_tab);
+            int cur_nav = -1;
+            for (int i = 0; i < 6; ++i) {
+                if (nav_tabs[i] == active_tab) { cur_nav = i; break; }
+            }
             ImGui::SetCursorScreenPos(ImVec2(pill_x, pill_y));
-            const int picked_tab = DrawSegmentedControl("top_nav", nav_labels, 5, cur_nav,
+            const int picked_tab = DrawSegmentedControl("top_nav", nav_labels, 6, cur_nav,
                                                         pill_w, pill_h, s, fonts.body_bold);
-            if (picked_tab >= 0 && picked_tab != cur_nav) {
-                active_tab = static_cast<TopTab>(picked_tab);
+            if (picked_tab >= 0 && picked_tab < 6 && picked_tab != cur_nav) {
+                active_tab = nav_tabs[picked_tab];
             }
         }
 
@@ -4525,6 +4549,357 @@ int main(int argc, char** argv) {
                 ImGui::TextColored(Rgba(kColTextMuted), "%s: %s", Tr("Active runner binary"),
                                    cfg.runner_path.empty() ? Tr("(not found)") : cfg.runner_path.c_str());
                 ImGui::PopFont();
+            } else if (active_tab == TopTab::kMultiplayer) {
+                ImGui::PushFont(fonts.page);
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Multiplayer"));
+                ImGui::PopFont();
+                ImGui::PushFont(fonts.small);
+                ImGui::TextColored(Rgba(kColTextMuted), "%s",
+                                   Tr("Play online with FasterMP, an optional mod by other authors. Servers are run by players, so join only those you trust."));
+                ImGui::PopFont();
+                ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
+
+                std::vector<std::filesystem::path> mp_dirs;
+                if (!cfg.compat_mods_dir.empty()) mp_dirs.emplace_back(cfg.compat_mods_dir);
+                if (!cfg.runner_path.empty()) mp_dirs.push_back(std::filesystem::path(cfg.runner_path).parent_path() / "mods");
+                mp_dirs.push_back(profile_dir / "mods");
+                const std::filesystem::path mp_default_dir =
+                    !cfg.runner_path.empty() ? (std::filesystem::path(cfg.runner_path).parent_path() / "mods") : (profile_dir / "mods");
+                const lilith::FasterMpStatus mp_st = lilith::GetFasterMpStatus(mp_dirs);
+
+                auto start_mp_refresh = [&]() {
+                    if (mp_loading.load()) return;
+                    if (mp_servers_thread.joinable()) mp_servers_thread.join();
+                    mp_loading.store(true);
+                    {
+                        std::lock_guard<std::mutex> lock(mp_mutex);
+                        mp_failed = false;
+                        mp_error.clear();
+                    }
+                    mp_servers_thread = std::thread([&]() {
+                        std::vector<lilith::FasterMpServer> fetched;
+                        std::string err;
+                        const bool ok = lilith::FetchFasterMpServers(fetched, err);
+                        {
+                            std::lock_guard<std::mutex> lock(mp_mutex);
+                            if (ok) {
+                                mp_servers = std::move(fetched);
+                                mp_failed = false;
+                                mp_error.clear();
+                            } else {
+                                mp_failed = true;
+                                mp_error = std::move(err);
+                            }
+                            mp_loaded_once = true;
+                        }
+                        mp_loading.store(false);
+                    });
+                };
+
+                if (!mp_name_loaded) {
+                    const std::string saved_name = lilith::LoadFasterMpPlayerName();
+                    std::snprintf(mp_name, sizeof(mp_name), "%s", saved_name.c_str());
+                    mp_name_loaded = true;
+                }
+                if (mp_st.supported_platform && mp_st.installed && !mp_loaded_once && !mp_loading.load()) {
+                    start_mp_refresh();
+                }
+
+                std::string local_mp_err;
+                std::string local_mp_status;
+                bool local_mp_failed = false;
+                std::vector<lilith::FasterMpServer> local_servers;
+                {
+                    std::lock_guard<std::mutex> lock(mp_mutex);
+                    local_mp_err = mp_error;
+                    local_mp_status = mp_status;
+                    local_mp_failed = mp_failed;
+                    local_servers = mp_servers;
+                }
+
+                if (!mp_st.supported_platform) {
+                    ImGui::PushFont(fonts.body);
+                    ImGui::TextColored(Rgba(kColWarn), "%s", Tr("FasterMP is available on Windows only."));
+                    ImGui::PopFont();
+                } else if (!is_compat) {
+                    ImGui::PushFont(fonts.body);
+                    ImGui::TextColored(Rgba(kColWarn), "%s",
+                                       Tr("Multiplayer currently runs with Blackwall Compatibility. Switch engines from the top-right Engine button."));
+                    ImGui::PopFont();
+                } else if (!mp_st.installed) {
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x0D0D14FFU, 0.94f));
+                    ImGui::BeginChild("MpInstallCard", ImVec2(cw, 184.0f * s), ImGuiChildFlags_Borders);
+                    ImGui::SetCursorPos(ImVec2(24.0f * s, 24.0f * s));
+                    ImGui::PushFont(fonts.title);
+                    ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Install FasterMP"));
+                    ImGui::PopFont();
+                    ImGui::SetCursorPosX(24.0f * s);
+                    ImGui::PushFont(fonts.small);
+                    ImGui::PushTextWrapPos(cw - 32.0f * s);
+                    ImGui::TextColored(Rgba(kColTextSub), "%s",
+                                       Tr("Optional download from fastermp.app (about 48 MB). Verified against the authors' Ed25519 signature and SHA-256 before writing. FasterMP loads only when you press Play online."));
+                    ImGui::PopTextWrapPos();
+                    ImGui::PopFont();
+                    ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
+                    ImGui::SetCursorPosX(24.0f * s);
+                    const bool busy_inst = mp_installing.load();
+                    if (DrawGhostPillButton("mp_inst_btn",
+                                            busy_inst ? Tr("Downloading...") : Tr("Install FasterMP"),
+                                            ImVec2(236.0f * s, 44.0f * s), true, s, fonts.body_bold) &&
+                        !busy_inst) {
+                        if (mp_install_thread.joinable()) mp_install_thread.join();
+                        mp_installing.store(true);
+                        {
+                            std::lock_guard<std::mutex> lock(mp_mutex);
+                            mp_error.clear();
+                            mp_status = Tr("Downloading and verifying FasterMP...");
+                        }
+                        mp_install_thread = std::thread([mp_dirs, mp_default_dir, &mp_mutex, &mp_installing, &mp_error, &mp_status, &mp_loaded_once]() {
+                            std::string err;
+                            const bool ok = lilith::InstallOrEnableFasterMp(mp_dirs, mp_default_dir, err);
+                            {
+                                std::lock_guard<std::mutex> lock(mp_mutex);
+                                if (ok) {
+                                    mp_error.clear();
+                                    mp_status = "FasterMP installed and verified.";
+                                    mp_loaded_once = false;
+                                } else {
+                                    mp_error = std::move(err);
+                                    mp_status.clear();
+                                }
+                            }
+                            mp_installing.store(false);
+                        });
+                    }
+                    if (!local_mp_err.empty()) {
+                        ImGui::SameLine(0.0f, 16.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(kColFail), "%s", local_mp_err.c_str());
+                        ImGui::PopFont();
+                    } else if (!local_mp_status.empty()) {
+                        ImGui::SameLine(0.0f, 16.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(kColInfo), "%s", local_mp_status.c_str());
+                        ImGui::PopFont();
+                    }
+                    ImGui::EndChild();
+                    ImGui::PopStyleColor();
+                } else {
+                    if (cfg.compat_no_mods) {
+                        ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x22160CFFU, 0.94f));
+                        ImGui::BeginChild("MpModsOff", ImVec2(cw, 66.0f * s), ImGuiChildFlags_Borders);
+                        ImGui::SetCursorPos(ImVec2(20.0f * s, 20.0f * s));
+                        ImGui::PushFont(fonts.body);
+                        ImGui::TextColored(Rgba(kColWarn), "%s", Tr("Mods are off"));
+                        ImGui::PopFont();
+                        ImGui::SameLine(cw - 178.0f * s);
+                        ImGui::SetCursorPosY(14.0f * s);
+                        if (DrawGhostPillButton("mp_mods_on", Tr("Turn on mods"), ImVec2(156.0f * s, 36.0f * s), false, s, fonts.small)) {
+                            lilith::LauncherConfig cand = cfg;
+                            cand.compat_no_mods = false;
+                            save_candidate(std::move(cand), "Mods enabled");
+                        }
+                        ImGui::EndChild();
+                        ImGui::PopStyleColor();
+                        ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+                    }
+
+                    // Name row
+                    const std::string name_trimmed = [&]() {
+                        std::string v(mp_name);
+                        while (!v.empty() && v.front() == ' ') v.erase(v.begin());
+                        while (!v.empty() && v.back() == ' ') v.pop_back();
+                        return v;
+                    }();
+                    const bool name_valid = lilith::ValidateFasterMpPlayerName(name_trimmed);
+
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x0D0D14FFU, 0.94f));
+                    ImGui::BeginChild("MpNameCard", ImVec2(cw, 108.0f * s), ImGuiChildFlags_Borders);
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 14.0f * s));
+                    ImGui::PushFont(fonts.body_bold);
+                    ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Your name"));
+                    ImGui::PopFont();
+                    ImGui::SameLine(0.0f, 14.0f * s);
+                    ImGui::PushFont(fonts.small);
+                    ImGui::TextColored(Rgba(name_valid ? kColOk : (name_trimmed.empty() ? kColWarn : kColFail)),
+                                       "%s", name_valid ? Tr("Valid") : Tr("3 to 16 English letters or digits; spaces, _ and - inside."));
+                    ImGui::PopFont();
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 44.0f * s));
+                    ImGui::PushFont(fonts.body);
+                    ImGui::SetNextItemWidth(340.0f * s);
+                    ImGui::InputText("##mp_player_name", mp_name, sizeof(mp_name));
+                    ImGui::PopFont();
+                    ImGui::SameLine(0.0f, 18.0f * s);
+                    ImGui::PushFont(fonts.small);
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Other players see this name in game."));
+                    ImGui::PopFont();
+                    ImGui::EndChild();
+                    ImGui::PopStyleColor();
+                    ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+
+                    // Server browser card
+                    const float mp_footer_h = 84.0f * s;
+                    const float srv_card_h = (std::max)(220.0f * s, ch - 230.0f * s - (cfg.compat_no_mods ? 76.0f * s : 0.0f) - mp_footer_h);
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x0D0D14FFU, 0.94f));
+                    ImGui::BeginChild("MpServersCard", ImVec2(cw, srv_card_h), ImGuiChildFlags_Borders);
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 14.0f * s));
+                    ImGui::PushFont(fonts.body_bold);
+                    ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Server"));
+                    ImGui::PopFont();
+                    ImGui::SameLine(cw - 140.0f * s);
+                    ImGui::SetCursorPosY(10.0f * s);
+                    const bool is_loading_srv = mp_loading.load();
+                    if (DrawGhostPillButton("mp_ref_btn",
+                                            is_loading_srv ? Tr("Loading...") : Tr("Refresh"),
+                                            ImVec2(120.0f * s, 32.0f * s), false, s, fonts.small) &&
+                        !is_loading_srv) {
+                        start_mp_refresh();
+                    }
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 48.0f * s));
+                    ImGui::PushFont(fonts.body);
+                    ImGui::SetNextItemWidth(cw - 40.0f * s);
+                    ImGui::InputTextWithHint("##mp_srv_search", Tr("Search servers"), mp_search, sizeof(mp_search));
+                    ImGui::PopFont();
+                    ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
+
+                    ImGui::SetCursorPosX(20.0f * s);
+                    ImGui::BeginChild("MpSrvScroll", ImVec2(cw - 40.0f * s, srv_card_h - 102.0f * s), ImGuiChildFlags_None);
+                    auto srv_id_of = [](const lilith::FasterMpServer& sv) { return sv.mode + " " + sv.join; };
+                    auto draw_srv_row = [&](const std::string& id, const char* title, const std::string& sub,
+                                            const std::string& players_str, const std::string& tooltip) {
+                        const bool sel = (mp_chosen == id);
+                        ImGui::PushID(id.empty() ? "__f8__" : id.c_str());
+                        if (ImGui::RadioButton("##rb", sel)) {
+                            mp_chosen = id;
+                        }
+                        ImGui::SameLine(0.0f, 10.0f * s);
+                        ImGui::PushFont(fonts.body_bold);
+                        ImGui::TextColored(Rgba(sel ? kColWhite : kColTextSub), "%s", title);
+                        ImGui::PopFont();
+                        if (!players_str.empty()) {
+                            const float pw = ImGui::CalcTextSize(players_str.c_str()).x;
+                            ImGui::SameLine((std::max)(260.0f * s, cw - 72.0f * s - pw));
+                            ImGui::PushFont(fonts.mono);
+                            ImGui::TextColored(Rgba(kColOk), "%s", players_str.c_str());
+                            ImGui::PopFont();
+                        }
+                        if (!sub.empty()) {
+                            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 34.0f * s);
+                            ImGui::PushFont(fonts.small);
+                            ImGui::TextColored(Rgba(kColTextMuted), "%s", sub.c_str());
+                            ImGui::PopFont();
+                        }
+                        if (!tooltip.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                            ImGui::SetTooltip("%s", tooltip.c_str());
+                        }
+                        DrawHairlineDivider(cw - 56.0f * s, s);
+                        ImGui::PopID();
+                    };
+
+                    draw_srv_row("", Tr("Choose in the game with F8"), "", "", "");
+                    if (is_loading_srv && local_servers.empty()) {
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Loading servers..."));
+                        ImGui::PopFont();
+                    } else if (local_mp_failed) {
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(kColFail), "%s %s", Tr("The server list could not be loaded."), local_mp_err.c_str());
+                        ImGui::PopFont();
+                    } else {
+                        std::string qlow(mp_search);
+                        std::transform(qlow.begin(), qlow.end(), qlow.begin(),
+                                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        std::vector<const lilith::FasterMpServer*> matches;
+                        const lilith::FasterMpServer* pinned = nullptr;
+                        for (const auto& sv : local_servers) {
+                            if (srv_id_of(sv) == mp_chosen) pinned = &sv;
+                            if (qlow.empty()) {
+                                matches.push_back(&sv);
+                                continue;
+                            }
+                            std::string hay = sv.name + " " + sv.description;
+                            for (const auto& tg : sv.tags) hay += " " + tg;
+                            std::transform(hay.begin(), hay.end(), hay.begin(),
+                                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                            if (hay.find(qlow) != std::string::npos) matches.push_back(&sv);
+                        }
+                        auto emit_sv = [&](const lilith::FasterMpServer* sv) {
+                            std::string tags_line;
+                            for (const auto& tg : sv->tags) {
+                                if (tg.rfind("build-", 0) == 0) continue;
+                                if (!tags_line.empty()) tags_line += " | ";
+                                tags_line += tg;
+                            }
+                            draw_srv_row(srv_id_of(*sv), sv->name.c_str(), tags_line,
+                                         std::to_string(sv->players) + "/" + std::to_string(sv->max_players),
+                                         sv->description);
+                        };
+                        if (pinned != nullptr) emit_sv(pinned);
+                        int shown = 0;
+                        for (const auto* sv : matches) {
+                            if (sv == pinned) continue;
+                            emit_sv(sv);
+                            if (++shown >= 60) break;
+                        }
+                        if (matches.empty()) {
+                            ImGui::PushFont(fonts.small);
+                            ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("No server matches."));
+                            ImGui::PopFont();
+                        }
+                    }
+                    ImGui::EndChild();
+                    ImGui::EndChild();
+                    ImGui::PopStyleColor();
+                    ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+
+                    // Play online footer card
+                    const bool can_play_online =
+                        mp_st.installed && !cfg.compat_no_mods && name_valid && !child_runner.IsRunning() && !mp_installing.load();
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x0D0D14FFU, 0.94f));
+                    ImGui::BeginChild("MpStartCard", ImVec2(cw, 74.0f * s), ImGuiChildFlags_Borders);
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 16.0f * s));
+                    if (!can_play_online) ImGui::BeginDisabled();
+                    if (DrawGhostPillButton("mp_play_online", Tr("Play online"), ImVec2(198.0f * s, 42.0f * s), true, s, fonts.body_bold)) {
+                        std::string err;
+                        const bool name_ok = lilith::SaveFasterMpPlayerName(name_trimmed, err);
+                        if (!name_ok) {
+                            std::lock_guard<std::mutex> lock(mp_mutex);
+                            mp_error = err;
+                        } else if (!mp_st.enabled && !lilith::InstallOrEnableFasterMp(mp_dirs, mp_default_dir, err)) {
+                            std::lock_guard<std::mutex> lock(mp_mutex);
+                            mp_error = err;
+                        } else {
+                            std::optional<lilith::FasterMpJoinChoice> join_opt;
+                            for (const auto& sv : local_servers) {
+                                if (srv_id_of(sv) == mp_chosen) {
+                                    join_opt = lilith::FasterMpJoinChoice{sv.join, sv.fingerprint, sv.mode};
+                                    break;
+                                }
+                            }
+                            if (lilith::SaveFasterMpJoinChoice(join_opt, err)) {
+                                trigger_play(true);
+                            } else {
+                                std::lock_guard<std::mutex> lock(mp_mutex);
+                                mp_error = err;
+                            }
+                        }
+                    }
+                    if (!can_play_online) ImGui::EndDisabled();
+                    ImGui::SameLine(0.0f, 18.0f * s);
+                    ImGui::SetCursorPosY(20.0f * s);
+                    ImGui::PushFont(fonts.small);
+                    ImGui::PushTextWrapPos(cw - 24.0f * s);
+                    if (!local_mp_err.empty()) {
+                        ImGui::TextColored(Rgba(kColFail), "%s", local_mp_err.c_str());
+                    } else {
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s",
+                                           Tr("Joins the selected server once the world loads. FasterMP loads only when you start here."));
+                    }
+                    ImGui::PopTextWrapPos();
+                    ImGui::PopFont();
+                    ImGui::EndChild();
+                    ImGui::PopStyleColor();
+                }
             } else if (active_tab == TopTab::kSystem) {
                 ImGui::PushFont(fonts.page);
                 ImGui::TextColored(Rgba(kColWhite), "%s", Tr("System"));
@@ -4893,6 +5268,8 @@ int main(int argc, char** argv) {
     if (doctor_thread.joinable()) doctor_thread.join();
     if (win_events_thread.joinable()) win_events_thread.join();
     if (update_thread.joinable()) update_thread.join();
+    if (mp_servers_thread.joinable()) mp_servers_thread.join();
+    if (mp_install_thread.joinable()) mp_install_thread.join();
 
     if (logo_tex != nullptr) SDL_DestroyTexture(logo_tex);
     if (icon_tex != nullptr) SDL_DestroyTexture(icon_tex);

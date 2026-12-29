@@ -59,6 +59,10 @@ EnvBuildResult BuildChildEnvironment(
     const std::vector<std::pair<std::string, std::string>>& inherited_env,
     const std::filesystem::path& unclean_end_dir = {});
 
+// Applies FasterMP online-play switches exclusively for a "Play online" start.
+// Normal Play starts strip these variables in BuildChildEnvironment.
+void ApplyOnlinePlayEnv(EnvBuildResult& env_res, bool has_launch_join);
+
 // Builds the argument list and quoted command line for a stage.
 StageCommand BuildStageCommand(
     LaunchStage stage,

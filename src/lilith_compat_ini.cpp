@@ -3,6 +3,7 @@
 
 #include "lilith_compat_ini.hpp"
 #include "lilith_json.hpp"
+#include "lilith_multiplayer.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -728,6 +729,7 @@ std::vector<ModEntry> ListCompatMods(const std::filesystem::path& mods_dir) {
         const bool is_dir = ent.is_directory(ec);
         const bool disabled = EndsWithCaseInsensitive(fname, ".disabled");
         std::string disp = disabled ? fname.substr(0, fname.size() - 9) : fname;
+        if (IsFasterMpFileName(disp)) continue;
         std::uint64_t bytes = 0;
         if (!is_dir) {
             std::error_code sec;

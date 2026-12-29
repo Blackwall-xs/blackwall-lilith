@@ -391,7 +391,10 @@ EnvBuildResult BuildChildEnvironment(
         if (is_compat ? IsManagedCompatSwitch(kv.first) : IsManagedSwitch(kv.first)) {
             continue;
         }
-        if (EqualsCaseInsensitive(kv.first, "NO_COLOR")) {
+        if (EqualsCaseInsensitive(kv.first, "NO_COLOR") ||
+            EqualsCaseInsensitive(kv.first, "BWCOMPAT_PLAY_ONLINE") ||
+            EqualsCaseInsensitive(kv.first, "FASTERMP_NO_ANALYTICS") ||
+            EqualsCaseInsensitive(kv.first, "SIXM_LAUNCH_JOIN")) {
             continue;
         }
         result.env.push_back(kv);
@@ -743,6 +746,23 @@ StageCommand BuildStageCommand(
         cmd.command_line += QuoteArg(a);
     }
     return cmd;
+}
+
+void ApplyOnlinePlayEnv(EnvBuildResult& env_res, bool has_launch_join) {
+    auto set_var = [&](std::string_view key, std::string value) {
+        for (auto& kv : env_res.env) {
+            if (EqualsCaseInsensitive(kv.first, key)) {
+                kv.second = std::move(value);
+                return;
+            }
+        }
+        env_res.env.emplace_back(std::string(key), std::move(value));
+    };
+    set_var("BWCOMPAT_PLAY_ONLINE", "1");
+    set_var("FASTERMP_NO_ANALYTICS", "1");
+    if (has_launch_join) {
+        set_var("SIXM_LAUNCH_JOIN", "1");
+    }
 }
 
 std::string FormatDryRunPlanJson(

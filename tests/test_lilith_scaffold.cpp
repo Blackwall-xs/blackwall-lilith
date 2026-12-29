@@ -18,6 +18,7 @@
 #include "lilith_i18n.hpp"
 #include "lilith_import.hpp"
 #include "lilith_json.hpp"
+#include "lilith_multiplayer.hpp"
 #include "lilith_runner.hpp"
 #include "lilith_scaffold.hpp"
 #include "sx_check.h"
@@ -978,6 +979,105 @@ int main() {
             SX_REQUIRE(std::filesystem::exists(copied_save));
             SX_REQUIRE(!std::filesystem::exists(blocked_exe));
         }
+    }
+
+    // FasterMP multiplayer validation, parsing, SHA-256, Ed25519 signature, and online env isolation.
+    {
+        SX_REQUIRE(lilith::ComputeSha256Hex(reinterpret_cast<const std::uint8_t*>("abc"), 3) ==
+                   "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+        // Published FasterMP build 214 manifest and Ed25519 signature.
+        const std::string pub_manifest =
+            R"({"build":214,"host_sha256":"e0425a709b9c8a524e3d43d4de42dd99fd14444c03f85a271afe26273ae18d41","servers":{"sixm-server-linux-x86_64":"61cec2b79ad2b095dcaa51db6ae2f71470ee77b3f86d5ee658694fc67682575f","sixm-server.exe":"0122708681c000e7c86885106be0a93895eee0c93dbbf87b67da19724128e4a7"},"sha256":"c10d36f76b7bd0e8ff12d1824d28e95e455a114b80836b188f3ba3ffaba64061"})";
+        const std::string pub_sig =
+            "46c481a8deb20e477dde866a4eaef1a98a59c8b7ec36220e13e83378dbd2656e9cd81b15bbaa44081808bb2051e84780b5e949be426ee14bd31db00d17410000\n";
+        lilith::FasterMpManifest parsed_manifest;
+        std::string verr;
+        SX_REQUIRE(lilith::VerifyFasterMpManifest(
+            lilith::GetFasterMpReleaseKey(), pub_manifest, pub_sig, lilith::kFasterMpMinBuild, parsed_manifest, verr));
+        SX_REQUIRE(parsed_manifest.build == 214);
+        SX_REQUIRE(parsed_manifest.sha256 == "c10d36f76b7bd0e8ff12d1824d28e95e455a114b80836b188f3ba3ffaba64061");
+        SX_REQUIRE(parsed_manifest.host_sha256 == "e0425a709b9c8a524e3d43d4de42dd99fd14444c03f85a271afe26273ae18d41");
+
+        // Tampered manifest or older minimum build must be rejected.
+        std::string tampered = pub_manifest;
+        tampered[10] = '5';
+        SX_REQUIRE(!lilith::VerifyFasterMpManifest(
+            lilith::GetFasterMpReleaseKey(), tampered, pub_sig, lilith::kFasterMpMinBuild, parsed_manifest, verr));
+        SX_REQUIRE(!lilith::VerifyFasterMpManifest(
+            lilith::GetFasterMpReleaseKey(), pub_manifest, pub_sig, 215, parsed_manifest, verr));
+        SX_REQUIRE(!lilith::VerifyFasterMpManifest(
+            lilith::GetFasterMpReleaseKey(), pub_manifest, "00", lilith::kFasterMpMinBuild, parsed_manifest, verr));
+
+        // Player name validation.
+        for (const char* bad : {"", "ab", "a-very-long-name-x", "-abc", "abc_", "a  b", "Player", "unnamed", "a\nb"}) {
+            SX_REQUIRE(!lilith::ValidateFasterMpPlayerName(bad));
+        }
+        for (const char* good : {"abc", "Alex Rivera", "a_b-c 9", "Sixteen letters1"}) {
+            SX_REQUIRE(lilith::ValidateFasterMpPlayerName(good));
+        }
+
+        // Save/load player name and launch-join choice in a temp dir.
+        TempDirGuard mp_tmp("mp_state");
+        std::string mp_err;
+        SX_REQUIRE(!lilith::SaveFasterMpPlayerName("Player", mp_err, mp_tmp.path));
+        SX_REQUIRE(lilith::SaveFasterMpPlayerName("Alex Rivera", mp_err, mp_tmp.path));
+        SX_REQUIRE(lilith::LoadFasterMpPlayerName(mp_tmp.path) == "Alex Rivera");
+
+        const std::string fp64(64, 'A');
+        lilith::FasterMpJoinChoice ch{"play.example.com:30120", fp64, "story"};
+        SX_REQUIRE(lilith::SaveFasterMpJoinChoice(ch, mp_err, mp_tmp.path));
+        SX_REQUIRE(lilith::HasFasterMpJoinFile(mp_tmp.path));
+        const std::string join_txt = ReadTextFile(mp_tmp.path / "launch-join.txt");
+        SX_REQUIRE(join_txt == "play.example.com:30120 " + std::string(64, 'a') + " story");
+        SX_REQUIRE(lilith::SaveFasterMpJoinChoice(std::nullopt, mp_err, mp_tmp.path));
+        SX_REQUIRE(!lilith::HasFasterMpJoinFile(mp_tmp.path));
+
+        // Server JSON parsing: mode suffix, tag filter, bad row skip, fullest-first sort.
+        const std::string fp_b(64, 'b');
+        const std::string servers_json =
+            std::string(R"json({"servers":[{"name":"Small\nHub (Free Roam)","description":"Line1\tLine2","tags":["first-join-v1","rp","eu"],"player_count":3,"max_players":32,"join":"a.example:30120","fingerprint":")json") +
+            fp_b +
+            std::string(R"json("},{"name":"Invalid Entry","join":"bad-no-port","fingerprint":")json") +
+            fp_b +
+            std::string(R"json("},{"name":"Big Story (Story Mode)","description":"Co-op","tags":["coop"],"players":[1,2,3,4,5],"max_players":16,"join":"b.example:30121","fingerprint":")json") +
+            fp64 +
+            std::string(R"json("}]})json");
+        std::vector<lilith::FasterMpServer> srvs;
+        SX_REQUIRE(lilith::ParseFasterMpServersJson(servers_json, srvs, mp_err));
+        SX_REQUIRE(srvs.size() == 2);
+        SX_REQUIRE(srvs[0].name == "Big Story (Story Mode)");
+        SX_REQUIRE(srvs[0].mode == "story");
+        SX_REQUIRE(srvs[0].players == 5);
+        SX_REQUIRE(srvs[1].name == "Small Hub (Free Roam)");
+        SX_REQUIRE(srvs[1].mode == "free");
+        SX_REQUIRE(srvs[1].description == "Line1 Line2");
+        SX_REQUIRE(srvs[1].tags.size() == 2);
+
+        // Online play env vars are stripped on normal Play and added only via ApplyOnlinePlayEnv.
+        lilith::LauncherConfig mcfg;
+        mcfg.engine = "compatibility";
+        const std::vector<std::pair<std::string, std::string>> dirty_env = {
+            {"BWCOMPAT_PLAY_ONLINE", "1"},
+            {"FASTERMP_NO_ANALYTICS", "1"},
+            {"SIXM_LAUNCH_JOIN", "1"},
+            {"USER_KEEP", "yes"},
+        };
+        auto clean_env = lilith::BuildChildEnvironment(mcfg, dirty_env);
+        auto has_key = [](const lilith::EnvBuildResult& res, std::string_view k) {
+            for (const auto& kv : res.env) {
+                if (kv.first == k) return true;
+            }
+            return false;
+        };
+        SX_REQUIRE(!has_key(clean_env, "BWCOMPAT_PLAY_ONLINE"));
+        SX_REQUIRE(!has_key(clean_env, "FASTERMP_NO_ANALYTICS"));
+        SX_REQUIRE(!has_key(clean_env, "SIXM_LAUNCH_JOIN"));
+        SX_REQUIRE(has_key(clean_env, "USER_KEEP"));
+        lilith::ApplyOnlinePlayEnv(clean_env, true);
+        SX_REQUIRE(has_key(clean_env, "BWCOMPAT_PLAY_ONLINE"));
+        SX_REQUIRE(has_key(clean_env, "FASTERMP_NO_ANALYTICS"));
+        SX_REQUIRE(has_key(clean_env, "SIXM_LAUNCH_JOIN"));
     }
 
     std::cout << "[test_lilith_scaffold] PASSED (" << banner << ")\n";
