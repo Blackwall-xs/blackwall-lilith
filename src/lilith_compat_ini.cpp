@@ -77,6 +77,7 @@ std::pair<double, double> UpscalerScaleRatio(std::string_view mode) {
     return {2.0, 3.0};
 }
 
+#if defined(_WIN32)
 std::vector<int> ParseSemver(std::string_view tag) {
     if (!tag.empty() && (tag.front() == 'v' || tag.front() == 'V')) {
         tag.remove_prefix(1);
@@ -108,6 +109,7 @@ bool IsVersionNewer(std::string_view candidate, std::string_view current) {
     }
     return false;
 }
+#endif
 
 std::string MakeTimestampSlug() {
     const std::time_t now = std::time(nullptr);
@@ -117,7 +119,7 @@ std::string MakeTimestampSlug() {
 #else
     gmtime_r(&now, &tm_buf);
 #endif
-    char out[32];
+    char out[80];
     std::snprintf(out, sizeof(out), "%04d%02d%02dT%02d%02d%02dZ",
                   tm_buf.tm_year + 1900, tm_buf.tm_mon + 1, tm_buf.tm_mday,
                   tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec);
