@@ -1046,6 +1046,10 @@ int main(int argc, char** argv) {
         setup_choice = 2;
     }
     std::string setup_error;
+    // Startup engine chooser: shown after first-time setup and on normal launches, so the
+    // user picks Blackwall Core or Blackwall Compatibility before the main page opens.
+    bool show_engine_picker = !show_setup_screen && !explicit_config && cli_opts.engine.empty();
+    bool setup_from_settings = false;
 
     auto show_toast = [&](const std::string& msg, std::uint32_t c) {
         toast_text = msg;
@@ -1107,6 +1111,10 @@ int main(int argc, char** argv) {
         config_path = next_cfg_path;
         is_portable_config = (choice == 0);
         show_setup_screen = false;
+        if (!setup_from_settings && !explicit_config && cli_opts.engine.empty()) {
+            show_engine_picker = true;
+        }
+        setup_from_settings = false;
         inline_error_banner.clear();
         log_buffer.Push(lilith::LogSignal::kPass, "config", "Profile folder: " + cfg.data_root);
         show_toast("Profile folder saved", kColOk);
@@ -1276,6 +1284,16 @@ int main(int argc, char** argv) {
         if (!sib.empty()) cand.runner_path = sib.string();
         save_candidate(std::move(cand),
                        idx == 1 ? "Engine: Blackwall Compatibility" : "Engine: Blackwall Core");
+    };
+
+    auto pick_engine = [&](int idx) {
+        apply_engine(idx);
+        show_engine_picker = false;
+        setup_from_settings = false;
+        active_tab = TopTab::kPlay;
+        settings_sub = SettingsSubTab::kDisplay;
+        log_buffer.Push(lilith::LogSignal::kPass, "engine",
+                        idx == 1 ? "Starting with Blackwall Compatibility" : "Starting with Blackwall Core");
     };
 
     auto trigger_play = [&]() {
@@ -1597,7 +1615,8 @@ int main(int argc, char** argv) {
         const float H = w1.y - w0.y;
         const float s = layout_scale;
 
-        DrawAmbientBackdrop(bg, w0, w1, s, active_tab == TopTab::kPlay, time_s, logo_tex);
+        const bool show_chrome = !show_setup_screen && !show_engine_picker;
+        DrawAmbientBackdrop(bg, w0, w1, s, show_engine_picker || active_tab == TopTab::kPlay, time_s, logo_tex);
 
         // -----------------------------------------------------------------
         // TOP FLOATING HEADER BAR (brand | capsule nav | engine pill | window controls)
@@ -1621,7 +1640,7 @@ int main(int argc, char** argv) {
         const float pill_w = 560.0f * s;
         const float pill_x = w0.x + (W - pill_w) * 0.5f;
         const float pill_y = w0.y + 15.0f * s;
-        if (!show_setup_screen) {
+        if (show_chrome) {
             ImGui::SetCursorScreenPos(ImVec2(pill_x, pill_y));
             const int picked_tab = DrawSegmentedControl("top_nav", nav_labels, 5, static_cast<int>(active_tab),
                                                         pill_w, pill_h, s, fonts.body_bold);
@@ -1658,7 +1677,7 @@ int main(int argc, char** argv) {
         const float ep_w = 192.0f * s;
         const float ep_h = 42.0f * s;
         const ImVec2 ep0(wb_x0 - 16.0f * s - ep_w, w0.y + 17.0f * s);
-        if (!show_setup_screen) {
+        if (show_chrome) {
             ImGui::SetCursorScreenPos(ep0);
             if (DrawGhostPillButton("top_eng", eng_pill_txt, ImVec2(ep_w, ep_h), false, s, fonts.body)) {
                 active_tab = TopTab::kEngines;
@@ -1671,14 +1690,15 @@ int main(int argc, char** argv) {
         hit_state.drag_bar_h = top_h;
         hit_state.resize_margin = 6.0f * s;
         hit_state.maximized = is_maximized;
-        hit_state.nav_rect = {pill_x - w0.x, pill_y - w0.y, pill_x - w0.x + pill_w, pill_y - w0.y + pill_h};
-        hit_state.eng_rect = {ep0.x - w0.x, ep0.y - w0.y, ep0.x - w0.x + ep_w, ep0.y - w0.y + ep_h};
+        hit_state.nav_rect = show_chrome ? HitRect{pill_x - w0.x, pill_y - w0.y, pill_x - w0.x + pill_w, pill_y - w0.y + pill_h} : HitRect{};
+        hit_state.eng_rect = show_chrome ? HitRect{ep0.x - w0.x, ep0.y - w0.y, ep0.x - w0.x + ep_w, ep0.y - w0.y + ep_h} : HitRect{};
         hit_state.win_btns_rect = {wb_x0 - w0.x, wb_y - w0.y, wb_x0 - w0.x + wb_w * 3.0f, wb_y - w0.y + wb_h};
 
         // -----------------------------------------------------------------
         // BODY AREA
         // -----------------------------------------------------------------
-        const float bottom_bar_h = (active_tab == TopTab::kPlay) ? 104.0f * s : 84.0f * s;
+        const float bottom_bar_h = show_engine_picker ? 28.0f * s
+                                                      : ((active_tab == TopTab::kPlay) ? 104.0f * s : 84.0f * s);
         const float body_y = w0.y + top_h;
         const float body_h = H - top_h - bottom_bar_h;
 
@@ -1804,6 +1824,104 @@ int main(int argc, char** argv) {
             ImGui::EndChild();
             ImGui::PopStyleVar();
             ImGui::PopStyleColor();
+        } else if (show_engine_picker) {
+            const float pw = (std::min)(W - 96.0f * s, 1120.0f * s);
+            const float px = w0.x + (W - pw) * 0.5f;
+            const float heading_y = body_y + (std::max)(8.0f * s, (body_h - 540.0f * s) * 0.30f);
+
+            ImGui::PushFont(fonts.page);
+            const char* heading = "Choose Your Engine";
+            const ImVec2 hsz = ImGui::CalcTextSize(heading);
+            bg->AddText(ImVec2(w0.x + (W - hsz.x) * 0.5f, heading_y), Col(kColWhite), heading);
+            ImGui::PopFont();
+
+            ImGui::PushFont(fonts.body);
+            const char* sub = "Select which Blackwall engine Lilith should open. You can switch anytime from the Engines tab.";
+            const ImVec2 ssz = ImGui::CalcTextSize(sub);
+            bg->AddText(ImVec2(w0.x + (W - ssz.x) * 0.5f, heading_y + hsz.y + 12.0f * s), Col(kColTextSub), sub);
+            ImGui::PopFont();
+
+            const float gap = 28.0f * s;
+            const float card_w = (pw - gap) * 0.5f;
+            const float cards_y = heading_y + hsz.y + 12.0f * s + ssz.y + 38.0f * s;
+            const float footer_h = 52.0f * s;
+            const float card_h = std::clamp(w1.y - bottom_bar_h - cards_y - footer_h, 320.0f * s, 420.0f * s);
+            const float pad = 28.0f * s;
+            int pick_choice = -1;
+
+            auto picker_card = [&](int idx, const char* id, const char* title, const char* tag,
+                                   const char* desc, const char* exe_name) {
+                const bool active = (cfg.engine == (idx == 1 ? "compatibility" : "blackwall"));
+                const bool installed = !DiscoverSiblingRunner(argc > 0 ? argv[0] : nullptr,
+                                                              idx == 1 ? "compatibility" : "blackwall").empty();
+                const ImVec2 p0(px + (card_w + gap) * static_cast<float>(idx), cards_y);
+                const ImVec2 p1(p0.x + card_w, p0.y + card_h);
+                const float cr = 22.0f * s;
+
+                ImGui::SetCursorScreenPos(p0);
+                ImGui::PushID(id);
+                const bool top_clicked = ImGui::InvisibleButton("pick_area", ImVec2(card_w, card_h - pad - 60.0f * s));
+                ImGui::PopID();
+                const bool hov = ImGui::IsMouseHoveringRect(p0, p1);
+
+                bg->AddRectFilled(ImVec2(p0.x - 4.0f * s, p0.y + 8.0f * s),
+                                  ImVec2(p1.x + 4.0f * s, p1.y + 12.0f * s),
+                                  Col(0x000000FFU, 0.45f), cr + 4.0f * s);
+                bg->AddRectFilled(p0, p1, Col(active ? 0x1D1014FFU : (hov ? 0x171720FFU : 0x121219FFU), 0.93f), cr);
+                bg->AddRect(p0, p1, Col(active ? kColCrimson : (hov ? kColCrimsonHot : kColWhite),
+                                        active ? 0.85f : (hov ? 0.50f : 0.15f)), cr, 0, active || hov ? 1.8f : 1.1f);
+                bg->AddLine(ImVec2(p0.x + cr, p0.y + 1.0f), ImVec2(p1.x - cr, p0.y + 1.0f),
+                            Col(kColWhite, 0.30f), 1.0f);
+
+                DrawChip(bg, ImVec2(p0.x + pad, p0.y + 24.0f * s), active ? "CURRENT" : tag,
+                         active ? kColCrimsonHot : kColInfo, fonts.small, s);
+                const char* inst_txt = installed ? "INSTALLED" : "MISSING";
+                ImGui::PushFont(fonts.small);
+                const float inst_w = ImGui::CalcTextSize(inst_txt).x + 20.0f * s;
+                ImGui::PopFont();
+                DrawChip(bg, ImVec2(p1.x - pad - inst_w, p0.y + 24.0f * s),
+                         inst_txt, installed ? kColOk : kColWarn, fonts.small, s);
+
+                ImGui::PushFont(fonts.title);
+                bg->AddText(ImVec2(p0.x + pad, p0.y + 70.0f * s), Col(kColWhite), title);
+                ImGui::PopFont();
+
+                ImGui::PushFont(fonts.body);
+                ImGui::SetCursorScreenPos(ImVec2(p0.x + pad, p0.y + 116.0f * s));
+                ImGui::PushTextWrapPos(p1.x - pad);
+                ImGui::TextColored(Rgba(kColTextSub), "%s", desc);
+                ImGui::PopTextWrapPos();
+                ImGui::PopFont();
+
+                ImGui::PushFont(fonts.mono);
+                bg->AddText(ImVec2(p0.x + pad, p1.y - pad - 52.0f * s - 28.0f * s),
+                            Col(kColTextMuted), exe_name);
+                ImGui::PopFont();
+
+                ImGui::SetCursorScreenPos(ImVec2(p0.x + pad, p1.y - pad - 52.0f * s));
+                const bool cta_clicked = DrawBigPlayButton(
+                    idx == 0 ? "pick_core" : "pick_compat",
+                    idx == 0 ? "Open Blackwall Core" : "Open Blackwall Compatibility",
+                    ImVec2(card_w - pad * 2.0f, 52.0f * s), false, fonts.body_bold, s, active, true);
+                if (top_clicked || cta_clicked) pick_choice = idx;
+            };
+
+            picker_card(0, "pick_0", "Blackwall Core", "PRIMARY",
+                        "Original C++20 title runner with D3D12 and Vulkan backends, doctor diagnostics, and pipeline warm-up.",
+                        "blackwall.exe");
+            picker_card(1, "pick_1", "Blackwall Compatibility", "SECOND ENGINE",
+                        "Windows D3D12 compatibility runtime with Translated and Native paths, F1 overlay, and isolated shader cache.",
+                        "bwcompat.exe");
+
+            ImGui::PushFont(fonts.small);
+            const std::string foot = "Profile folder: " + cfg.data_root +
+                                     "   ·   Profile, save, and shader caches stay isolated per engine.";
+            const ImVec2 fsz = ImGui::CalcTextSize(foot.c_str());
+            bg->AddText(ImVec2(w0.x + (W - fsz.x) * 0.5f, cards_y + card_h + 20.0f * s),
+                        Col(kColTextMuted), foot.c_str());
+            ImGui::PopFont();
+
+            if (pick_choice >= 0) pick_engine(pick_choice);
         } else if (active_tab == TopTab::kPlay) {
             // Right floating frosted glass launch card.
             const float cw = std::clamp(W * 0.31f, 480.0f * s, 560.0f * s);
@@ -2033,10 +2151,33 @@ int main(int argc, char** argv) {
                     ImGui::PopFont();
                 }
                 ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
-                const char* subs[] = {"Display", "Upscaling", "Quality", "Perf & Input", "Paths", "Safety"};
-                const int next_s = DrawSegmentedControl("set_sub", subs, 6, static_cast<int>(settings_sub),
+                // Engine-scoped Settings tabs: Core owns the GPU backend and safety tab;
+                // Compatibility owns Display/Upscaling/Quality and the compatibility switches.
+                const char* sub_labels[6] = {};
+                SettingsSubTab sub_values[6] = {};
+                int sub_count = 0;
+                auto add_sub = [&](SettingsSubTab v, const char* lbl) {
+                    sub_values[sub_count] = v;
+                    sub_labels[sub_count] = lbl;
+                    ++sub_count;
+                };
+                add_sub(SettingsSubTab::kDisplay, "Display");
+                if (is_compat) {
+                    add_sub(SettingsSubTab::kUpscaling, "Upscaling");
+                    add_sub(SettingsSubTab::kQuality, "Quality");
+                }
+                add_sub(SettingsSubTab::kPerfInput, "Perf & Input");
+                add_sub(SettingsSubTab::kPaths, "Paths");
+                if (!is_compat) {
+                    add_sub(SettingsSubTab::kSafety, "Safety");
+                }
+                int cur_sub_idx = 0;
+                for (int i = 0; i < sub_count; ++i) {
+                    if (sub_values[i] == settings_sub) { cur_sub_idx = i; break; }
+                }
+                const int next_s = DrawSegmentedControl("set_sub", sub_labels, sub_count, cur_sub_idx,
                                                         (std::min)(cw, 820.0f * s), 44.0f * s, s, fonts.body_bold);
-                settings_sub = static_cast<SettingsSubTab>(next_s);
+                settings_sub = sub_values[std::clamp(next_s, 0, sub_count - 1)];
                 ImGui::Dummy(ImVec2(0.0f, 16.0f * s));
 
                 const float right_w = 340.0f * s;
@@ -2099,18 +2240,22 @@ int main(int argc, char** argv) {
                 };
 
                 if (settings_sub == SettingsSubTab::kDisplay) {
-                    const char* bs[] = {"D3D12", "Vulkan"};
-                    seg_row("s_gpu", "Core GPU Backend", "Select D3D12 or Vulkan for Blackwall Core.", bs, 2, edit_gpu_idx, 230.0f);
-                    const char* rs[] = {"Auto", "Translated", "Native"};
-                    seg_row("s_cr", "Compatibility Mode", "Auto, Translated (classic), or Native PC runtime (LARP_ENGINE).", rs, 3, edit_compat_renderer_idx, 330.0f);
-                    combo_row("##s_res", "Resolution", "Output window and backbuffer resolution (LARP_RESOLUTION).", kResLabels, 7, edit_res_idx, 250.0f);
-                    seg_row("s_disp", "Window Mode", "Borderless fullscreen or movable window (LARP_DISPLAY_MODE).", kDispLabels, 3, edit_disp_idx, 320.0f);
-                    seg_row("s_vsync", "VSync", "Explicit presentation vertical sync (LARP_VSYNC).", kVsyncLabels, 3, edit_vsync_idx, 240.0f);
-                    int_row("##s_fcap", "Frame Cap", "-1 leaves frame rate uncapped (BLACKWALL_FCAP / LARP_FRAME_RATE).", edit_frame_cap, -1, 1000);
-                    seg_row("s_hdr", "HDR Mode", "SDR, HDR10, or RenoDX HDR grading (LARP_HDR).", kHdrLabels, 3, edit_hdr_idx, 340.0f);
-                    int_row("##s_hdrpw", "HDR Paper White (nits)", "0 uses default 150 nits; HUD and overlay brightness (LARP_HDR_PAPER_WHITE).", edit_hdr_pw, 0, 500);
-                    int_row("##s_hdrpk", "HDR Peak Brightness (nits)", "0 uses auto; display peak luminance in nits (LARP_HDR_PEAK_NITS).", edit_hdr_peak, 0, 4000);
-                    toggle_row("s_uw", "Ultrawide Support", "Enable built-in ultrawide aspect ratio patch (LARP_ULTRAWIDE).", edit_ultrawide);
+                    if (is_compat) {
+                        const char* rs[] = {"Auto", "Translated", "Native"};
+                        seg_row("s_cr", "Compatibility Mode", "Auto, Translated (classic), or Native PC runtime (LARP_ENGINE).", rs, 3, edit_compat_renderer_idx, 330.0f);
+                        combo_row("##s_res", "Resolution", "Output window and backbuffer resolution (LARP_RESOLUTION).", kResLabels, 7, edit_res_idx, 250.0f);
+                        seg_row("s_disp", "Window Mode", "Borderless fullscreen or movable window (LARP_DISPLAY_MODE).", kDispLabels, 3, edit_disp_idx, 320.0f);
+                        seg_row("s_vsync", "VSync", "Explicit presentation vertical sync (LARP_VSYNC).", kVsyncLabels, 3, edit_vsync_idx, 240.0f);
+                        int_row("##s_fcap", "Frame Cap", "-1 leaves frame rate uncapped (LARP_FRAME_RATE).", edit_frame_cap, -1, 1000);
+                        seg_row("s_hdr", "HDR Mode", "SDR, HDR10, or RenoDX HDR grading (LARP_HDR).", kHdrLabels, 3, edit_hdr_idx, 340.0f);
+                        int_row("##s_hdrpw", "HDR Paper White (nits)", "0 uses default 150 nits; HUD and overlay brightness (LARP_HDR_PAPER_WHITE).", edit_hdr_pw, 0, 500);
+                        int_row("##s_hdrpk", "HDR Peak Brightness (nits)", "0 uses auto; display peak luminance in nits (LARP_HDR_PEAK_NITS).", edit_hdr_peak, 0, 4000);
+                        toggle_row("s_uw", "Ultrawide Support", "Enable built-in ultrawide aspect ratio patch (LARP_ULTRAWIDE).", edit_ultrawide);
+                    } else {
+                        const char* bs[] = {"D3D12", "Vulkan"};
+                        seg_row("s_gpu", "Core GPU Backend", "Select D3D12 or Vulkan for Blackwall Core.", bs, 2, edit_gpu_idx, 230.0f);
+                        int_row("##s_fcap", "Frame Cap", "-1 leaves frame rate uncapped (BLACKWALL_FCAP).", edit_frame_cap, -1, 1000);
+                    }
                 } else if (settings_sub == SettingsSubTab::kUpscaling) {
                     seg_row("s_up", "Upscaler", "Game Default (TAAU), DLSS, FSR, or XeSS (LARP_UPSCALER).", kUpLabels, 4, edit_up_idx, 400.0f);
                     combo_row("##s_upm", "Upscaler Quality", "Internal render scale preset (LARP_UPSCALER_SCALE).", kUpModeLabels, 7, edit_up_mode_idx, 250.0f);
@@ -2136,13 +2281,15 @@ int main(int argc, char** argv) {
                     toggle_row("s_fp", "First-Person View", "Start in first-person camera mode (LARP_FIRST_PERSON).", edit_fp);
                 } else if (settings_sub == SettingsSubTab::kPerfInput) {
                     int_row("##s_pw", "Pipeline Workers", "0 chooses an automatic thread count.", edit_pipeline_workers, 0, 128);
-                    seg_row("s_async", "Async Compute", "Run compute work asynchronously where supported (LARP_ASYNC_COMPUTE).", kTriLabels, 3, edit_async_idx, 240.0f);
-                    toggle_row("s_lp", "Large Pages", "Request OS large pages for guest memory (LARP_LARGE_PAGES).", edit_large_pages);
-                    int_row("##s_cachegb", "Shader Cache Cap (GB)", "0 disables limit; caps combined shader/pipeline cache (LARP_CACHE_MAX_GB).", edit_cache_gb, 0, 200);
-                    seg_row("s_hp", "Audio Output", "Auto, Headphones, or Speakers spatial mode (LARP_AUDIO_HEADPHONES).", kHpLabels, 3, edit_hp_idx, 330.0f);
-                    seg_row("s_hap", "DualSense Haptics", "Toggle DualSense haptic feedback (LARP_DS_HAPTICS).", kTriLabels, 3, edit_haptics_idx, 240.0f);
-                    seg_row("s_trg", "Adaptive Triggers", "Toggle DualSense adaptive triggers (LARP_DS_TRIGGERS).", kTriLabels, 3, edit_triggers_idx, 240.0f);
-                    seg_row("s_tp", "DualSense Touchpad", "Toggle DualSense touchpad input (LARP_DS_TOUCHPAD).", kTriLabels, 3, edit_touchpad_idx, 240.0f);
+                    if (is_compat) {
+                        seg_row("s_async", "Async Compute", "Run compute work asynchronously where supported (LARP_ASYNC_COMPUTE).", kTriLabels, 3, edit_async_idx, 240.0f);
+                        toggle_row("s_lp", "Large Pages", "Request OS large pages for guest memory (LARP_LARGE_PAGES).", edit_large_pages);
+                        int_row("##s_cachegb", "Shader Cache Cap (GB)", "0 disables limit; caps combined shader/pipeline cache (LARP_CACHE_MAX_GB).", edit_cache_gb, 0, 200);
+                        seg_row("s_hp", "Audio Output", "Auto, Headphones, or Speakers spatial mode (LARP_AUDIO_HEADPHONES).", kHpLabels, 3, edit_hp_idx, 330.0f);
+                        seg_row("s_hap", "DualSense Haptics", "Toggle DualSense haptic feedback (LARP_DS_HAPTICS).", kTriLabels, 3, edit_haptics_idx, 240.0f);
+                        seg_row("s_trg", "Adaptive Triggers", "Toggle DualSense adaptive triggers (LARP_DS_TRIGGERS).", kTriLabels, 3, edit_triggers_idx, 240.0f);
+                        seg_row("s_tp", "DualSense Touchpad", "Toggle DualSense touchpad input (LARP_DS_TOUCHPAD).", kTriLabels, 3, edit_touchpad_idx, 240.0f);
+                    }
                 } else if (settings_sub == SettingsSubTab::kPaths) {
                     DrawSettingRowHeader("Profile & Data Folder",
                                          cfg.data_root.empty() ? "Not configured yet." : cfg.data_root.c_str(),
@@ -2159,6 +2306,8 @@ int main(int argc, char** argv) {
                     ImGui::SameLine(0.0f, 10.0f * s);
                     if (DrawGhostPillButton("s_prof_setup", "Change Folder...", ImVec2(190.0f * s, 40.0f * s), false, s, fonts.small)) {
                         setup_error.clear();
+                        setup_from_settings = true;
+                        show_engine_picker = false;
                         show_setup_screen = true;
                     }
                     ImGui::SameLine(0.0f, 10.0f * s);
@@ -2184,17 +2333,19 @@ int main(int argc, char** argv) {
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
                     DrawHairlineDivider(row_w, s);
 
-                    DrawSettingRowHeader("Compatibility Title Exe", "Direct path to the game executable for bwcompat run.", row_w, fonts, s);
-                    ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
-                    ImGui::SetNextItemWidth(row_w);
-                    ImGui::InputText("##s_cexe", edit_compat_exe, sizeof(edit_compat_exe));
-                    ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
-                    DrawHairlineDivider(row_w, s);
-
-                    DrawSettingRowHeader("Save Root (optional)", "Override default save folder location.", row_w, fonts, s);
-                    ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
-                    ImGui::SetNextItemWidth(row_w);
-                    ImGui::InputText("##s_save", edit_save_root, sizeof(edit_save_root));
+                    if (is_compat) {
+                        DrawSettingRowHeader("Compatibility Title Exe", "Direct path to the game executable for bwcompat run.", row_w, fonts, s);
+                        ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
+                        ImGui::SetNextItemWidth(row_w);
+                        ImGui::InputText("##s_cexe", edit_compat_exe, sizeof(edit_compat_exe));
+                        ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
+                        DrawHairlineDivider(row_w, s);
+                    } else {
+                        DrawSettingRowHeader("Save Root (optional)", "Override default save folder location (BLACKWALL_SAVE_ROOT).", row_w, fonts, s);
+                        ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
+                        ImGui::SetNextItemWidth(row_w);
+                        ImGui::InputText("##s_save", edit_save_root, sizeof(edit_save_root));
+                    }
                 } else {
                     toggle_row("s_sm", "Safe Mode", "Launch with conservative runtime settings.", cfg.safe_mode);
                     toggle_row("s_asr", "Auto-Retry Safe Mode", "Automatically retry once in Safe Mode after a crash exit.", cfg.auto_safe_mode_retry);
@@ -2224,13 +2375,18 @@ int main(int argc, char** argv) {
                     ImGui::TextColored(Rgba(kColWhite), "%s", v.c_str());
                 };
                 srow("Engine", is_compat ? "Compat" : "Core");
-                srow("Mode", is_compat ? (edit_compat_renderer_idx == 2 ? "Native" : edit_compat_renderer_idx == 1 ? "Translated" : "Auto")
-                                       : (edit_gpu_idx == 1 ? "Vulkan" : "D3D12"));
-                srow("Upscaler", kUpLabels[std::clamp(edit_up_idx, 0, 3)]);
-                srow("Frame Gen", kFgLabels[std::clamp(edit_fg_idx, 0, 3)]);
-                srow("HDR", kHdrLabels[std::clamp(edit_hdr_idx, 0, 2)]);
-                srow("Frame cap", edit_frame_cap < 0 ? "Uncapped" : std::to_string(edit_frame_cap));
-                srow("Safe mode", cfg.safe_mode ? "On" : "Off");
+                if (is_compat) {
+                    srow("Mode", edit_compat_renderer_idx == 2 ? "Native" : edit_compat_renderer_idx == 1 ? "Translated" : "Auto");
+                    srow("Upscaler", kUpLabels[std::clamp(edit_up_idx, 0, 3)]);
+                    srow("Frame Gen", kFgLabels[std::clamp(edit_fg_idx, 0, 3)]);
+                    srow("HDR", kHdrLabels[std::clamp(edit_hdr_idx, 0, 2)]);
+                    srow("Frame cap", edit_frame_cap < 0 ? "Uncapped" : std::to_string(edit_frame_cap));
+                } else {
+                    srow("Backend", edit_gpu_idx == 1 ? "Vulkan" : "D3D12");
+                    srow("Frame cap", edit_frame_cap < 0 ? "Uncapped" : std::to_string(edit_frame_cap));
+                    srow("Workers", edit_pipeline_workers == 0 ? "Auto" : std::to_string(edit_pipeline_workers));
+                    srow("Safe mode", cfg.safe_mode ? "On" : "Off");
+                }
                 ImGui::PopFont();
                 ImGui::Dummy(ImVec2(0.0f, 18.0f * s));
                 ImGui::BeginDisabled(is_running);

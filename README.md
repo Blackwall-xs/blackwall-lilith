@@ -13,8 +13,10 @@ It drives both **Blackwall Core** (`blackwall.exe`) and **Blackwall Compatibilit
 ## Features
 
 - Opens maximized by default with a frameless header and floating minimize, maximize/restore, and close controls.
+- Startup engine chooser: choose **Blackwall Core** or **Blackwall Compatibility** before the main page opens.
 - Five views (`Play`, `Settings`, `Engines`, `System`, `Tools`) with a docked launch bar on secondary tabs.
-- Engine picker (`--engine blackwall` or `--engine compatibility`) that automatically discovers the sibling `blackwall.exe` or `bwcompat.exe` binary.
+- Engine-scoped Settings tabs: Core owns the GPU Backend (D3D12/Vulkan), save root, and safety switches; Compatibility owns Display, Upscaling, Quality, Perf & Input, and compatibility paths.
+- Engine selection (`--engine blackwall` or `--engine compatibility`) that automatically discovers the sibling `blackwall.exe` or `bwcompat.exe` binary.
 - Renderer selector for Compatibility (`--compat-renderer auto|translated|native`) and explicit binary override (`--compat-exe`).
 - Environment mapping and isolated config/profile folders for each engine.
 - Dry-run inspection (`--print-plan`, `--dry-run`) and diagnostic bundle export with secret redaction.
