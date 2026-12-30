@@ -781,6 +781,7 @@ bool ChildProcessRunner::Start(
 #else
     (void)env_res;
     (void)log_buffer;
+    (void)stdin_pipe;
     error_out = "Async ChildProcessRunner is only implemented for Windows in this build.";
     return false;
 #endif
