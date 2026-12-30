@@ -689,9 +689,24 @@ bool ChildProcessRunner::Start(
         std::thread t_out(pump_pipe, stdout_r, LogSignal::kStdout, "stdout");
         std::thread t_err(pump_pipe, stderr_r, LogSignal::kStderr, "stderr");
 
-        WaitForSingleObject(static_cast<HANDLE>(process_handle_), INFINITE);
+        // Poll the exit code as well as waiting. A game that ended can stay
+        // in Windows' kernel (a thread stuck in a driver) and never signal
+        // its process handle; its exit code is known, so treat it as ended.
         DWORD exit_code = 1;
-        GetExitCodeProcess(static_cast<HANDLE>(process_handle_), &exit_code);
+        bool held_by_windows = false;
+        for (;;) {
+            const DWORD wait_res = WaitForSingleObject(static_cast<HANDLE>(process_handle_), 50);
+            if (wait_res == WAIT_OBJECT_0) {
+                GetExitCodeProcess(static_cast<HANDLE>(process_handle_), &exit_code);
+                break;
+            }
+            DWORD code = STILL_ACTIVE;
+            if (GetExitCodeProcess(static_cast<HANDLE>(process_handle_), &code) && code != STILL_ACTIVE) {
+                exit_code = code;
+                held_by_windows = true;
+                break;
+            }
+        }
 
         t_out.join();
         t_err.join();
@@ -721,7 +736,11 @@ bool ChildProcessRunner::Start(
             std::lock_guard<std::mutex> lock(file_mutex);
             if (log_file.is_open()) {
                 log_file << "[lilith] exit_code=" << exit_code
-                         << " outcome=" << RunOutcomeName(outcome) << "\n";
+                         << " outcome=" << RunOutcomeName(outcome);
+                if (held_by_windows) {
+                    log_file << " (ended, still held by Windows; restart the PC to free it)";
+                }
+                log_file << "\n";
                 log_file.flush();
             }
         }
