@@ -9,6 +9,7 @@
 #include "lilith_multiplayer.hpp"
 #include "lilith_preflight.hpp"
 #include "lilith_mods.hpp"
+#include "lilith_shaders.hpp"
 #include "lilith_diag.hpp"
 #include "lilith_env.hpp"
 #include "lilith_runner.hpp"
@@ -1357,6 +1358,11 @@ int main(int argc, char** argv) {
     std::size_t cached_shader_count = 0;
     std::uint64_t cached_shader_bytes = 0;
     Uint64 last_shader_scan_ms = 0;
+    Uint64 last_shader_breakdown_ms = 0;
+    bool shader_breakdown_dirty = true;
+    lilith::ShaderCacheBreakdown shader_breakdown;
+    lilith::DstorageCheck dstorage_check;
+    bool ds_warn_popup = false;
     Uint64 play_started_ticks_ms = 0;
     bool open_play_menu_requested = false;
     bool open_dock_menu_requested = false;
@@ -2691,27 +2697,27 @@ int main(int argc, char** argv) {
         };
 
         // Centered capsule navigation bar (hidden during first-time setup and engine picker).
-        const char* nav_labels[] = {Tr("Play"), Tr("Settings"), Tr("Saves"), Tr("Mods"), Tr("Multiplayer"), Tr("System")};
-        const TopTab nav_tabs[] = {TopTab::kPlay, TopTab::kSettings, TopTab::kSaves, TopTab::kMods, TopTab::kMultiplayer, TopTab::kSystem};
+        const char* nav_labels[] = {Tr("Play"), Tr("Settings"), Tr("Saves"), Tr("Mods"), Tr("Multiplayer"), Tr("Shaders"), Tr("System")};
+        const TopTab nav_tabs[] = {TopTab::kPlay, TopTab::kSettings, TopTab::kSaves, TopTab::kMods, TopTab::kMultiplayer, TopTab::kTools, TopTab::kSystem};
         const float pill_h = 46.0f * s;
         float max_nav_w = 92.0f * s;
         ImGui::PushFont(fonts.body_bold);
-        for (int i = 0; i < 6; ++i) {
+        for (int i = 0; i < 7; ++i) {
             max_nav_w = (std::max)(max_nav_w, ImGui::CalcTextSize(nav_labels[i]).x + 28.0f * s);
         }
         ImGui::PopFont();
-        const float pill_w = std::clamp(max_nav_w * 6.0f + 8.0f * s, 660.0f * s, (std::min)(980.0f * s, W - 380.0f * s));
+        const float pill_w = std::clamp(max_nav_w * 7.0f + 8.0f * s, 760.0f * s, (std::min)(1080.0f * s, W - 380.0f * s));
         const float pill_x = w0.x + (W - pill_w) * 0.5f;
         const float pill_y = w0.y + 15.0f * s;
         if (show_chrome) {
             int cur_nav = -1;
-            for (int i = 0; i < 6; ++i) {
+            for (int i = 0; i < 7; ++i) {
                 if (nav_tabs[i] == active_tab) { cur_nav = i; break; }
             }
             ImGui::SetCursorScreenPos(ImVec2(pill_x, pill_y));
-            const int picked_tab = DrawSegmentedControl("top_nav", nav_labels, 6, cur_nav,
+            const int picked_tab = DrawSegmentedControl("top_nav", nav_labels, 7, cur_nav,
                                                         pill_w, pill_h, s, fonts.body_bold);
-            if (picked_tab >= 0 && picked_tab < 6 && picked_tab != cur_nav) {
+            if (picked_tab >= 0 && picked_tab < 7 && picked_tab != cur_nav) {
                 active_tab = nav_tabs[picked_tab];
             }
         }
@@ -2909,6 +2915,7 @@ int main(int argc, char** argv) {
                         cached_shader_count = 0;
                         cached_shader_bytes = 0;
                         last_shader_scan_ms = 0;
+                        shader_breakdown_dirty = true;
                         show_toast(std::string(Tr("Cache cleared")) + " (" + FormatBytesShort(freed) + ")", kColOk);
                         log_buffer.Push(lilith::LogSignal::kPass, "cache", "Cleared shader cache: " + FormatBytesShort(freed));
                     } else {
@@ -5652,72 +5659,341 @@ int main(int argc, char** argv) {
                     ImGui::PopStyleColor();
                 }
             } else {
-                // Tools tab
-                ImGui::PushFont(fonts.page);
-                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Tools"));
-                ImGui::PopFont();
-                ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Shader preparation, folders, and resolved command preview."));
-                ImGui::Dummy(ImVec2(0.0f, 18.0f * s));
-
-                const float gap = 20.0f * s;
-                const float tw = (cw - gap) * 0.5f;
-                const float th = 172.0f * s;
-                auto tcard = [&](const char* cid, const char* title, const char* desc, const char* btn, auto fn) {
-                    ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
-                    ImGui::BeginChild(cid, ImVec2(tw, th), ImGuiChildFlags_Borders);
-                    ImGui::SetCursorPos(ImVec2(22.0f * s, 18.0f * s));
-                    ImGui::BeginGroup();
-                    ImGui::PushFont(fonts.title);
-                    ImGui::TextColored(Rgba(kColWhite), "%s", title);
-                    ImGui::PopFont();
-                    ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
-                    ImGui::PushTextWrapPos(tw - 24.0f * s);
-                    ImGui::TextColored(Rgba(kColTextMuted), "%s", desc);
-                    ImGui::PopTextWrapPos();
-                    ImGui::SetCursorPos(ImVec2(22.0f * s, th - 58.0f * s));
-                    if (DrawGhostPillButton(cid, btn, ImVec2(210.0f * s, 40.0f * s), false, s, fonts.small)) fn();
-                    ImGui::EndGroup();
-                    ImGui::EndChild();
-                    ImGui::PopStyleColor();
-                };
-
-                ImGui::BeginDisabled(is_running);
-                tcard("t_warm", Tr("Prepare Shaders"), Tr("Pre-compile shaders and pipelines for the active engine."), Tr("Run Warm-up"), [&]() {
-                    StartWarmup(cfg, child_runner, log_buffer, active_run_is_play,
-                                progress_fraction, progress_label, inline_error_banner, active_tab, sys_sub);
-                });
-                ImGui::EndDisabled();
-                ImGui::SameLine(0.0f, gap);
-                tcard("t_prof", Tr("Profile folder"), Tr("Open isolated saves, shader cache, and data for this engine."), Tr("Open Profile"), [&]() {
-                    OpenDirectoryInExplorer(profile_dir);
-                });
-
-                ImGui::Dummy(ImVec2(0.0f, gap));
-                const std::filesystem::path sc_dir_tools = is_compat
+                // Shaders tab (TopTab::kTools): preparation progress, cache breakdown,
+                // decoded-texture cache check, and an inline live log tail.
+                const std::filesystem::path sh_cache_dir = is_compat
                     ? (cfg.cache_root.empty() ? (profile_dir / "cache") : (std::filesystem::path(cfg.cache_root) / "compatibility"))
                     : (std::filesystem::path(cfg.cache_root) / "pipeline-book");
-                const Uint64 now_t_ms = SDL_GetTicks();
-                if (last_shader_scan_ms == 0 || now_t_ms - last_shader_scan_ms > 5000ULL) {
-                    last_shader_scan_ms = now_t_ms;
-                    const auto st = lilith::MeasureDirectoryStats(sc_dir_tools, 50000);
-                    cached_shader_count = st.file_count;
-                    cached_shader_bytes = st.total_bytes;
-                }
-                const std::string cache_desc = std::to_string(cached_shader_count) + " " + Tr("files") + " (" + FormatBytesShort(cached_shader_bytes) + "). " +
-                                               Tr("Clears compiled pipelines so they rebuild on next launch.");
-                tcard("t_cache", Tr("Shader Cache"), cache_desc.c_str(), Tr("Clear Shader Cache"), [&]() {
-                    show_clear_cache_confirm = true;
-                });
+                const std::filesystem::path sh_dstorage_dir = sh_cache_dir / "dstorage";
+                const std::filesystem::path sh_logs_dir = std::filesystem::path(cfg.data_root) / "logs";
 
-                ImGui::Dummy(ImVec2(0.0f, gap));
+                const Uint64 sh_now_ms = SDL_GetTicks();
+                if (last_shader_breakdown_ms == 0 || sh_now_ms - last_shader_breakdown_ms > 4000ULL ||
+                    shader_breakdown_dirty || last_shader_scan_ms == 0) {
+                    last_shader_breakdown_ms = sh_now_ms;
+                    shader_breakdown_dirty = false;
+                    last_shader_scan_ms = sh_now_ms;
+                    shader_breakdown = lilith::ScanShaderCacheBreakdown(
+                        sh_cache_dir, std::filesystem::path(cfg.package_dir),
+                        cfg.compat_shader_replace.empty() ? std::filesystem::path()
+                                                          : std::filesystem::path(cfg.compat_shader_replace));
+                    dstorage_check = lilith::CheckDecodedTextureCache(sh_dstorage_dir);
+                    cached_shader_count = shader_breakdown.translated_shaders.files + shader_breakdown.prepared_pipelines.files;
+                    cached_shader_bytes = shader_breakdown.translated_shaders.bytes + shader_breakdown.prepared_pipelines.bytes;
+                }
+
+                const bool sh_warmup_active = is_running && !active_run_is_play;
+                const bool sh_warmup_paused = child_runner.IsPaused();
+                const lilith::PrepareProgress pp = child_runner.PrepareProgressCopy();
+                const bool sh_run_failed = progress_label.rfind("Warm-up exited", 0) == 0 || progress_label == "Warm-up failed to start";
+
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
+                ImGui::BeginChild("shaders_scroll", ImVec2(cw, ch), ImGuiChildFlags_None);
+                const float sh_w = (std::max)(680.0f * s, ImGui::GetContentRegionAvail().x - 14.0f * s);
+
+                ImGui::PushFont(fonts.page);
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Shaders"));
+                ImGui::PopFont();
+                ImGui::TextColored(Rgba(kColTextMuted), "%s",
+                                   Tr("Two-step shader preparation, on-disk cache breakdown, and decoded-texture cache check."));
+                ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
+
+                // --- Preparation progress card -------------------------------------
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
-                ImGui::BeginChild("t_import", ImVec2(cw, 152.0f * s), ImGuiChildFlags_Borders);
-                ImGui::SetCursorPos(ImVec2(22.0f * s, 18.0f * s));
-                ImGui::BeginGroup();
+                ImGui::BeginChild("sh_prep_card", ImVec2(sh_w, 242.0f * s), ImGuiChildFlags_Borders);
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 14.0f * s));
+                ImGui::PushFont(fonts.title);
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Shader preparation"));
+                ImGui::PopFont();
+
+                const char* sh_stage_text = Tr("Idle");
+                std::uint32_t sh_stage_col = kColTextMuted;
+                if (pp.stalled) {
+                    sh_stage_text = Tr("Stalled");
+                    sh_stage_col = kColWarn;
+                } else if (sh_run_failed && !sh_warmup_active) {
+                    sh_stage_text = Tr("Failed");
+                    sh_stage_col = kColFail;
+                } else if (sh_warmup_active) {
+                    if (sh_warmup_paused) {
+                        sh_stage_text = Tr("Paused");
+                        sh_stage_col = kColWarn;
+                    } else if (pp.saw_summary) {
+                        sh_stage_text = Tr("Finishing");
+                        sh_stage_col = kColOk;
+                    } else if (pp.saw_progress) {
+                        sh_stage_text = Tr("Translating");
+                        sh_stage_col = kColInfo;
+                    } else if (pp.saw_scanning) {
+                        sh_stage_text = Tr("Scanning package");
+                        sh_stage_col = kColInfo;
+                    } else {
+                        sh_stage_text = Tr("Starting");
+                        sh_stage_col = kColTextSub;
+                    }
+                } else if (pp.saw_summary && progress_label == "Shaders prepared") {
+                    sh_stage_text = Tr("Prepared");
+                    sh_stage_col = kColOk;
+                } else if (pp.saw_summary) {
+                    sh_stage_text = Tr("Last run finished");
+                    sh_stage_col = kColTextSub;
+                }
+                ImGui::SameLine(sh_w - 210.0f * s);
+                DrawChip(ImGui::GetWindowDrawList(), ImVec2(ImGui::GetCursorScreenPos().x + 130.0f * s - ImGui::CalcTextSize(sh_stage_text).x,
+                                                           ImGui::GetCursorScreenPos().y + 4.0f * s),
+                         sh_stage_text, sh_stage_col, fonts.small, s);
+
+                ImGui::PushFont(fonts.small);
+                // Step 1: DXIL translation
+                const bool sh_step1_started = pp.saw_progress || pp.saw_summary;
+                const bool sh_step1_done = pp.saw_summary;
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 54.0f * s));
+                ImGui::TextColored(Rgba(sh_step1_done ? kColOk : (sh_step1_started ? kColInfo : kColTextMuted)), "%s",
+                                   Tr("1. DXIL translation"));
+                std::string sh_s1;
+                if (pp.total > 0) {
+                    sh_s1 = std::to_string(pp.done) + " / " + std::to_string(pp.total) + " " + Tr("shaders");
+                } else if (sh_warmup_active && pp.saw_scanning) {
+                    sh_s1 = Tr("Scanning package for shaders...");
+                } else if (sh_warmup_active) {
+                    sh_s1 = Tr("Waiting for runtime output...");
+                } else {
+                    sh_s1 = Tr("Not started");
+                }
+                ImGui::SetCursorPos(ImVec2(sh_w - 300.0f * s, 54.0f * s));
+                ImGui::TextColored(Rgba(sh_warmup_paused ? kColTextMuted : kColTextSub), "%s", sh_s1.c_str());
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 76.0f * s));
+                ImGui::PushStyleColor(ImGuiCol_FrameBg, Rgba(0x09090DFFU));
+                ImGui::PushStyleColor(ImGuiCol_PlotHistogram, Rgba(sh_warmup_paused ? kColTextMuted : kColCrimsonHot));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f * s);
+                ImGui::ProgressBar(static_cast<float>(pp.Fraction()), ImVec2(sh_w - 40.0f * s, 10.0f * s), "");
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor(2);
+
+                // Step 2: Pipeline compilation
+                const bool sh_step2_done = pp.saw_summary;
+                const bool sh_step2_active = sh_warmup_active && !pp.saw_summary;
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 106.0f * s));
+                ImGui::TextColored(Rgba(sh_step2_done ? kColOk : (sh_step2_active ? kColInfo : kColTextMuted)), "%s",
+                                   Tr("2. Pipeline compilation"));
+                std::string sh_s2;
+                if (pp.saw_summary) {
+                    sh_s2 = std::to_string(pp.pipelines) + " " + Tr("pipelines") + ", " +
+                            std::to_string(pp.cached) + " " + Tr("cached") + ", " +
+                            std::to_string(pp.translated) + " " + Tr("new");
+                } else if (sh_warmup_active) {
+                    sh_s2 = Tr("Runs alongside translation");
+                } else {
+                    sh_s2 = Tr("Not started");
+                }
+                ImGui::SetCursorPos(ImVec2(sh_w - 300.0f * s, 106.0f * s));
+                ImGui::TextColored(Rgba(kColTextSub), "%s", sh_s2.c_str());
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 128.0f * s));
+                float sh_pipe_frac = 0.0f;
+                if (pp.saw_summary) {
+                    sh_pipe_frac = 1.0f;
+                } else if (sh_step2_active && !sh_warmup_paused) {
+                    sh_pipe_frac = 0.15f + 0.25f * (0.5f + 0.5f * std::sin(static_cast<float>(sh_now_ms) * 0.0035f));
+                }
+                ImGui::PushStyleColor(ImGuiCol_FrameBg, Rgba(0x09090DFFU));
+                ImGui::PushStyleColor(ImGuiCol_PlotHistogram, Rgba(sh_warmup_paused ? kColTextMuted : kColInfo));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f * s);
+                ImGui::ProgressBar(sh_pipe_frac, ImVec2(sh_w - 40.0f * s, 10.0f * s), "");
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor(2);
+
+                if (!pp.cache_dir.empty() || pp.wall_ms > 0) {
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 152.0f * s));
+                    std::string sh_timing;
+                    if (pp.wall_ms > 0) {
+                        sh_timing = std::string(Tr("Last run")) + ": " +
+                                    std::to_string(pp.wall_ms / 1000) + "s " + Tr("wall") + ", " +
+                                    std::to_string(pp.shader_worker_ms / 1000) + "s " + Tr("translation") + ", " +
+                                    std::to_string(pp.pipeline_worker_ms / 1000) + "s " + Tr("pipelines");
+                    }
+                    if (!pp.cache_dir.empty() && sh_timing.empty()) sh_timing = pp.cache_dir;
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s", sh_timing.c_str());
+                }
+
+                // Buttons row.
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 190.0f * s));
+                if (!sh_warmup_active) {
+                    ImGui::BeginDisabled(is_running);
+                    if (DrawGhostPillButton("sh_prep_run", Tr("Prepare Shaders"), ImVec2(200.0f * s, 38.0f * s), true, s, fonts.small)) {
+                        StartWarmup(cfg, child_runner, log_buffer, active_run_is_play,
+                                    progress_fraction, progress_label, inline_error_banner, active_tab, sys_sub);
+                    }
+                    ImGui::EndDisabled();
+                    ImGui::SameLine(0.0f, 10.0f * s);
+                    if (DrawGhostPillButton("sh_prep_prep_play", Tr("Prepare & Play"), ImVec2(176.0f * s, 38.0f * s), false, s, fonts.small)) {
+                        if (!is_running) {
+                            play_after_warmup = true;
+                            StartWarmup(cfg, child_runner, log_buffer, active_run_is_play,
+                                        progress_fraction, progress_label, inline_error_banner, active_tab, sys_sub);
+                        }
+                    }
+                } else {
+                    if (DrawGhostPillButton("sh_prep_pause", sh_warmup_paused ? Tr("Resume") : Tr("Pause"),
+                                            ImVec2(140.0f * s, 38.0f * s), sh_warmup_paused, s, fonts.small)) {
+                        if (sh_warmup_paused) {
+                            child_runner.Resume();
+                            show_toast(Tr("Preparation resumed"), kColInfo);
+                        } else if (!child_runner.Pause()) {
+                            show_toast(Tr("Pause is not supported by this runtime"), kColWarn);
+                        } else {
+                            show_toast(Tr("Preparation paused"), kColWarn);
+                        }
+                    }
+                    ImGui::SameLine(0.0f, 10.0f * s);
+                    if (DrawGhostPillButton("sh_prep_stop", Tr("Stop"), ImVec2(120.0f * s, 38.0f * s), false, s, fonts.small)) {
+                        play_after_warmup = false;
+                        child_runner.RequestStop(2000);
+                    }
+                }
+                ImGui::PopFont();
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
+                ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
+
+                // --- Cache breakdown card -------------------------------------------
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
+                ImGui::BeginChild("sh_cache_card", ImVec2(sh_w, 258.0f * s), ImGuiChildFlags_Borders);
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 14.0f * s));
+                ImGui::PushFont(fonts.title);
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Shader cache breakdown"));
+                ImGui::PopFont();
+                ImGui::PushFont(fonts.small);
+
+                auto sh_usage_text = [&](const lilith::DirUsage& u) -> std::string {
+                    return std::to_string(u.files) + " " + Tr("files") + " (" + FormatBytesShort(u.bytes) + ")";
+                };
+                auto sh_cache_row = [&](const char* label, const std::string& value, std::uint32_t col) {
+                    const float ry = ImGui::GetCursorPosY();
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, ry));
+                    ImGui::TextColored(Rgba(kColTextSub), "%s", label);
+                    ImGui::SameLine(sh_w - 340.0f * s);
+                    ImGui::TextColored(Rgba(col), "%s", value.c_str());
+                };
+
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 52.0f * s));
+                sh_cache_row(Tr("Prepared pipelines"), sh_usage_text(shader_breakdown.prepared_pipelines),
+                             shader_breakdown.prepared_pipelines.files > 0 ? kColOk : kColTextMuted);
+                sh_cache_row(Tr("Translated shaders"), sh_usage_text(shader_breakdown.translated_shaders),
+                             shader_breakdown.translated_shaders.files > 0 ? kColOk : kColTextMuted);
+                sh_cache_row(Tr("Package base"),
+                             shader_breakdown.package_present ? (sh_usage_text(shader_breakdown.package_base) + " " + Tr("(scanned up to 4000 files)"))
+                                                              : std::string(Tr("Package folder not found")),
+                             shader_breakdown.package_present ? kColTextSub : kColWarn);
+                sh_cache_row(Tr("Shader replacements"),
+                             shader_breakdown.shader_replace_configured
+                                 ? sh_usage_text(shader_breakdown.shader_replace)
+                                 : (cfg.compat_shader_replace.empty() ? std::string(Tr("Not configured")) : std::string(Tr("Folder not found"))),
+                             shader_breakdown.shader_replace_configured ? kColInfo
+                                                                        : (cfg.compat_shader_replace.empty() ? kColTextMuted : kColWarn));
+
+                std::string ds_text;
+                std::uint32_t ds_col = kColTextMuted;
+                switch (dstorage_check.state) {
+                    case lilith::DstorageState::kNone:
+                        ds_text = std::string(Tr("Decoded-texture cache")) + ": " + Tr("none yet");
+                        ds_col = kColTextMuted;
+                        break;
+                    case lilith::DstorageState::kCompatible:
+                        ds_text = std::string(Tr("Decoded-texture cache")) + ": " + Tr("compatible") + ", " +
+                                  sh_usage_text(shader_breakdown.dstorage);
+                        ds_col = kColOk;
+                        break;
+                    case lilith::DstorageState::kMixed:
+                        ds_text = std::string(Tr("Decoded-texture cache")) + ": " + Tr("partly incompatible") + " (" +
+                                  std::to_string(dstorage_check.incompatible) + " " + Tr("of") + " " +
+                                  std::to_string(dstorage_check.files) + ")";
+                        ds_col = kColWarn;
+                        break;
+                    case lilith::DstorageState::kIncompatible:
+                        ds_text = std::string(Tr("Decoded-texture cache")) + ": " + Tr("incompatible") + " (" +
+                                  std::to_string(dstorage_check.incompatible) + " " + Tr("files") + ", " +
+                                  FormatBytesShort(dstorage_check.bytes) + ")";
+                        ds_col = kColFail;
+                        break;
+                }
+                sh_cache_row(Tr("Decoded textures"), ds_text, ds_col);
+
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 204.0f * s));
+                if (DrawGhostPillButton("sh_ds_open", Tr("Open DirectStorage Folder"), ImVec2(252.0f * s, 38.0f * s), false, s, fonts.small)) {
+                    // Re-check right before opening so stale incompatible caches are caught.
+                    dstorage_check = lilith::CheckDecodedTextureCache(sh_dstorage_dir);
+                    if (dstorage_check.incompatible > 0) {
+                        ds_warn_popup = true;
+                    } else {
+                        std::error_code oec;
+                        std::filesystem::create_directories(sh_dstorage_dir, oec);
+                        OpenDirectoryInExplorer(sh_dstorage_dir);
+                    }
+                }
+                if (dstorage_check.incompatible > 0) {
+                    ImGui::SameLine(0.0f, 10.0f * s);
+                    if (DrawGhostPillButton("sh_ds_clear", Tr("Clear Incompatible Cache"), ImVec2(236.0f * s, 38.0f * s), false, s, fonts.small)) {
+                        std::uint64_t ds_freed = 0;
+                        std::string ds_err;
+                        if (lilith::ClearIncompatibleDstorage(sh_dstorage_dir, ds_freed, ds_err)) {
+                            show_toast(std::string(Tr("Incompatible cache cleared")) + " (" + FormatBytesShort(ds_freed) + ")", kColOk);
+                            log_buffer.Push(lilith::LogSignal::kPass, "cache", "Cleared incompatible decoded-texture cache: " + FormatBytesShort(ds_freed));
+                        } else {
+                            show_toast(Tr("Clear failed"), kColFail);
+                            log_buffer.Push(lilith::LogSignal::kFail, "cache", ds_err);
+                        }
+                        shader_breakdown_dirty = true;
+                    }
+                }
+                ImGui::SameLine(0.0f, 10.0f * s);
+                if (DrawGhostPillButton("sh_cache_clear", Tr("Clear Shader Cache"), ImVec2(190.0f * s, 38.0f * s), false, s, fonts.small)) {
+                    show_clear_cache_confirm = true;
+                }
+                ImGui::PopFont();
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
+                ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
+
+                // --- Inline live log tail -------------------------------------------
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x09090DFFU, 0.94f));
+                ImGui::BeginChild("sh_log_card", ImVec2(sh_w, 206.0f * s), ImGuiChildFlags_Borders);
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 12.0f * s));
+                ImGui::PushFont(fonts.title);
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Live log"));
+                ImGui::PopFont();
+                ImGui::SameLine(sh_w - 168.0f * s);
+                if (DrawGhostPillButton("sh_open_logs", Tr("Open Logs"), ImVec2(148.0f * s, 34.0f * s), false, s, fonts.small)) {
+                    OpenDirectoryInExplorer(sh_logs_dir);
+                }
+                const auto sh_entries = log_buffer.Snapshot();
+                const std::size_t sh_tail_count = 8;
+                const std::size_t sh_first = sh_entries.size() > sh_tail_count ? sh_entries.size() - sh_tail_count : 0;
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 52.0f * s));
+                ImGui::PushFont(fonts.mono);
+                if (sh_entries.empty()) {
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("No log lines yet."));
+                } else {
+                    for (std::size_t i = sh_first; i < sh_entries.size(); ++i) {
+                        std::string tail = sh_entries[i].text;
+                        if (tail.size() > 170) tail = tail.substr(0, 167) + "...";
+                        ImGui::TextColored(SignalVec4(sh_entries[i].signal), "[%-6s] %s",
+                                           lilith::LogSignalTag(sh_entries[i].signal), tail.c_str());
+                    }
+                }
+                ImGui::PopFont();
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
+                ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
+
+                // --- Folders / import / resolved command ----------------------------
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
+                ImGui::BeginChild("t_import", ImVec2(sh_w, 132.0f * s), ImGuiChildFlags_Borders);
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 14.0f * s));
                 ImGui::PushFont(fonts.title);
                 ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Import Profiles & Configuration"));
                 ImGui::PopFont();
-                ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
+                ImGui::Dummy(ImVec2(0.0f, 2.0f * s));
                 ImGui::PushFont(fonts.small);
                 if (!import_status_text.empty()) {
                     ImGui::TextColored(Rgba(import_status_col), "%s", import_status_text.c_str());
@@ -5726,38 +6002,87 @@ int main(int argc, char** argv) {
                                        Tr("Import settings.ini, menu_style.ini, JSON configs, named profiles, and save files from another launcher folder (read-only copy)."));
                 }
                 ImGui::PopFont();
-                ImGui::SetCursorPos(ImVec2(22.0f * s, 92.0f * s));
-                if (DrawGhostPillButton("t_imp_btn", Tr("Choose Source Folder..."), ImVec2(276.0f * s, 40.0f * s), false, s, fonts.small)) {
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 74.0f * s));
+                if (DrawGhostPillButton("t_imp_btn", Tr("Choose Source Folder..."), ImVec2(236.0f * s, 38.0f * s), false, s, fonts.small)) {
                     SDL_ShowOpenFolderDialog(OnFolderDialogResult, &import_dialog, window, nullptr, false);
                 }
-                ImGui::EndGroup();
+                ImGui::SameLine(0.0f, 12.0f * s);
+                if (DrawGhostPillButton("t_prof", Tr("Open Profile Folder"), ImVec2(206.0f * s, 38.0f * s), false, s, fonts.small)) {
+                    OpenDirectoryInExplorer(profile_dir);
+                }
                 ImGui::EndChild();
                 ImGui::PopStyleColor();
+                ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
 
-                ImGui::Dummy(ImVec2(0.0f, gap));
-                const std::filesystem::path logs_dir = std::filesystem::path(cfg.data_root) / "logs";
-                const lilith::StageCommand prev = lilith::BuildStageCommand(lilith::LaunchStage::kPlay, cfg, {}, false, logs_dir);
+                const lilith::StageCommand prev = lilith::BuildStageCommand(lilith::LaunchStage::kPlay, cfg, {}, false, sh_logs_dir);
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x09090DFFU, 0.94f));
-                ImGui::BeginChild("t_cmd", ImVec2(cw, 152.0f * s), ImGuiChildFlags_Borders);
-                ImGui::SetCursorPos(ImVec2(22.0f * s, 18.0f * s));
-                ImGui::BeginGroup();
+                ImGui::BeginChild("t_cmd", ImVec2(sh_w, 148.0f * s), ImGuiChildFlags_Borders);
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 14.0f * s));
                 ImGui::PushFont(fonts.small);
                 ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("RESOLVED PLAY COMMAND"));
                 ImGui::PopFont();
-                ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
+                ImGui::Dummy(ImVec2(0.0f, 2.0f * s));
                 ImGui::PushFont(fonts.mono);
-                ImGui::PushTextWrapPos(cw - 24.0f * s);
+                ImGui::PushTextWrapPos(sh_w - 24.0f * s);
                 ImGui::TextColored(Rgba(kColWhite), "%s", prev.command_line.c_str());
                 ImGui::PopTextWrapPos();
                 ImGui::PopFont();
-                ImGui::SetCursorPos(ImVec2(22.0f * s, 94.0f * s));
-                if (DrawGhostPillButton("t_copy", Tr("Copy Command"), ImVec2(198.0f * s, 40.0f * s), false, s, fonts.small)) {
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 92.0f * s));
+                if (DrawGhostPillButton("t_copy", Tr("Copy Command"), ImVec2(178.0f * s, 38.0f * s), false, s, fonts.small)) {
                     SDL_SetClipboardText(prev.command_line.c_str());
                     show_toast(Tr("Command copied"), kColInfo);
                 }
-                ImGui::EndGroup();
                 ImGui::EndChild();
                 ImGui::PopStyleColor();
+
+                ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
+                ImGui::EndChild();
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor();
+            }
+
+            if (ds_warn_popup) {
+                ImGui::OpenPopup("dstorage_warn");
+                ds_warn_popup = false;
+            }
+            if (ImGui::BeginPopupModal("dstorage_warn", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::PushFont(fonts.body);
+                ImGui::TextColored(Rgba(kColWarn), "%s", Tr("Decoded-texture cache is incompatible"));
+                ImGui::TextColored(Rgba(kColTextMuted), "%s",
+                                   Tr("The runtime clears incompatible decoded-texture caches when it opens this folder."));
+                ImGui::PopFont();
+                ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
+                ImGui::PushFont(fonts.small);
+                for (std::size_t i = 0; i < dstorage_check.problems.size() && i < 5; ++i) {
+                    ImGui::TextColored(Rgba(kColFail), "- %s", dstorage_check.problems[i].c_str());
+                }
+                if (dstorage_check.problems.size() > 5) {
+                    ImGui::TextColored(Rgba(kColTextMuted), "... +%d", static_cast<int>(dstorage_check.problems.size() - 5));
+                }
+                ImGui::PopFont();
+                ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+                const std::filesystem::path ds_warn_dir = is_compat
+                    ? ((cfg.cache_root.empty() ? (profile_dir / "cache") : (std::filesystem::path(cfg.cache_root) / "compatibility")) / "dstorage")
+                    : (std::filesystem::path(cfg.cache_root) / "pipeline-book" / "dstorage");
+                if (ImGui::Button(Tr("Clear Incompatible Cache"), ImVec2(210.0f * s, 36.0f * s))) {
+                    std::uint64_t ds_freed2 = 0;
+                    std::string ds_err2;
+                    if (lilith::ClearIncompatibleDstorage(ds_warn_dir, ds_freed2, ds_err2)) {
+                        show_toast(std::string(Tr("Incompatible cache cleared")) + " (" + FormatBytesShort(ds_freed2) + ")", kColOk);
+                        log_buffer.Push(lilith::LogSignal::kPass, "cache", "Cleared incompatible decoded-texture cache: " + FormatBytesShort(ds_freed2));
+                        shader_breakdown_dirty = true;
+                        OpenDirectoryInExplorer(ds_warn_dir);
+                    } else {
+                        show_toast(Tr("Clear failed"), kColFail);
+                        log_buffer.Push(lilith::LogSignal::kFail, "cache", ds_err2);
+                    }
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(Tr("Cancel"), ImVec2(100.0f * s, 36.0f * s))) {
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
             }
 
             // Shared clear-cache confirm modal (triggered from System > Health or Tools).

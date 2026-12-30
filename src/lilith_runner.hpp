@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include "lilith_shaders.hpp"
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -170,6 +171,13 @@ public:
         std::string& error_out);
 
     bool IsRunning() const;
+    // Suspends/resumes every thread of the running child (Windows only).
+    // Returns false when the stage is not running or the platform cannot pause.
+    bool Pause();
+    bool Resume();
+    bool IsPaused() const;
+    // Progress parsed from the warm-up (prepare-shaders) output so far.
+    PrepareProgress PrepareProgressCopy() const;
     void RequestStop(std::uint32_t grace_ms = 2000);
     bool WaitForExit(RunResult& out);
     bool PollResult(RunResult& out);
@@ -184,12 +192,14 @@ private:
     LaunchStage stage_ = LaunchStage::kPlay;
     std::filesystem::path log_path_;
     RunResult result_;
+    PrepareProgress prepare_progress_;
 
     std::thread wait_thread_;
 #if defined(_WIN32)
     void* job_handle_ = nullptr;
     void* process_handle_ = nullptr;
     std::uint32_t process_id_ = 0;
+    std::vector<void*> paused_threads_;
 #else
     int child_pid_ = -1;
 #endif
