@@ -10,6 +10,7 @@
 #include "lilith_preflight.hpp"
 #include "lilith_shaders.hpp"
 #include "lilith_benchmark.hpp"
+#include "lilith_selftest.hpp"
 #include "lilith_diag.hpp"
 #include "lilith_env.hpp"
 #include "lilith_runner.hpp"
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
@@ -92,7 +94,7 @@ enum class SettingsSubTab {
 enum class SystemSubTab {
     kHealth = 0,
     kConsole = 1,
-    kTools = 2,
+    kSelfTest = 2,
 };
 
 enum class ConsoleFilter {
@@ -982,6 +984,23 @@ void StartWarmup(
 }  // namespace
 
 int main(int argc, char** argv) {
+    // Short-lived self-test helper mode:
+    //   lilith-launcher --self-test-json <path> [--gpu-upload-heap N]
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--self-test-json") == 0 && i + 1 < argc) {
+            int gpu_heap = -1;
+            for (int k = 1; k + 1 < argc; ++k) {
+                if (std::strcmp(argv[k], "--gpu-upload-heap") == 0) gpu_heap = std::atoi(argv[k + 1]);
+            }
+            const lilith::SelfTestReport helper_rep = lilith::RunSelfTest({}, gpu_heap);
+            std::string helper_err;
+            if (!helper_rep.SaveJson(argv[i + 1], helper_err)) {
+                std::fprintf(stderr, "lilith: %s\n", helper_err.c_str());
+                return 1;
+            }
+            return 0;
+        }
+    }
     lilith::CliOptions cli_opts;
     std::string cli_error;
     const lilith::CliAction action = lilith::ParseCliArgs(argc, argv, cli_opts, cli_error);
@@ -1389,6 +1408,15 @@ int main(int argc, char** argv) {
     bool bench_history_loaded = false;
     FolderDialogState bench_export_json_dialog;
     FolderDialogState bench_export_csv_dialog;
+
+    // "Check my PC" self-test state (#6).
+    std::mutex selftest_mutex;
+    bool selftest_running = false;
+    lilith::SelfTestReport selftest_report;
+    bool selftest_has_report = false;
+    std::string selftest_error;
+    std::string selftest_saved_path;
+    std::thread selftest_thread;
     Uint64 play_started_ticks_ms = 0;
     bool open_play_menu_requested = false;
     bool open_dock_menu_requested = false;
@@ -5315,9 +5343,10 @@ int main(int argc, char** argv) {
                 ImGui::TextColored(Rgba(kColWhite), "%s", Tr("System"));
                 ImGui::PopFont();
                 ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
-                const char* ssubs[] = {Tr("Health"), Tr("Console")};
-                sys_sub = static_cast<SystemSubTab>(DrawSegmentedControl("sys_sub", ssubs, 2, static_cast<int>(sys_sub),
-                                                                         280.0f * s, 42.0f * s, s, fonts.body_bold));
+                const char* ssubs[] = {Tr("Health"), Tr("Console"), Tr("Check my PC")};
+                sys_sub = static_cast<SystemSubTab>(DrawSegmentedControl("sys_sub", ssubs, 3,
+                                                                         sys_sub == SystemSubTab::kSelfTest ? 2 : static_cast<int>(sys_sub),
+                                                                         460.0f * s, 42.0f * s, s, fonts.body_bold));
                 ImGui::Dummy(ImVec2(0.0f, 18.0f * s));
 
                 if (sys_sub == SystemSubTab::kHealth) {
@@ -5580,6 +5609,164 @@ int main(int argc, char** argv) {
                         }
                     }
                     ImGui::PopFont();
+                    ImGui::EndChild();
+                    ImGui::PopStyleColor();
+                } else if (sys_sub == SystemSubTab::kSelfTest) {
+                    bool st_running = false;
+                    bool st_has_report = false;
+                    lilith::SelfTestReport st_report;
+                    std::string st_error;
+                    std::string st_saved;
+                    {
+                        std::lock_guard<std::mutex> st_lock(selftest_mutex);
+                        st_running = selftest_running;
+                        st_has_report = selftest_has_report;
+                        st_report = selftest_report;
+                        st_error = selftest_error;
+                        st_saved = selftest_saved_path;
+                    }
+                    ImGui::PushFont(fonts.page);
+                    ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Check my PC"));
+                    ImGui::PopFont();
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s",
+                                       Tr("Read-only self-test run in a short-lived helper process: adapter, D3D12 features, ReBAR / GPU heap, shader compile, present and memory room."));
+                    ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
+
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
+                    ImGui::BeginChild("selftest_card", ImVec2(cw, ch - 120.0f * s), ImGuiChildFlags_Borders);
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 16.0f * s));
+                    if (DrawGhostPillButton("st_run", st_has_report ? Tr("Re-run Self-Test") : Tr("Run Self-Test"),
+                                            ImVec2(220.0f * s, 38.0f * s), true, s, fonts.small)) {
+                        bool already_running = false;
+                        {
+                            std::lock_guard<std::mutex> st_lock(selftest_mutex);
+                            already_running = selftest_running;
+                            if (!already_running) {
+                                selftest_running = true;
+                                selftest_error.clear();
+                            }
+                        }
+                        if (!already_running) {
+                            if (selftest_thread.joinable()) selftest_thread.join();
+                            int gpu_heap_flag = -1;
+                            {
+                                std::lock_guard<std::mutex> dl(doctor_state.mutex);
+                                if (doctor_state.ready && doctor_state.report.valid) {
+                                    gpu_heap_flag = doctor_state.report.gpu_upload_heap_supported ? 1 : 0;
+                                }
+                            }
+                            const std::filesystem::path st_out =
+                                std::filesystem::path(cfg.data_root) / "diagnostics" /
+                                ("selftest-" + lilith::CurrentUtcTimestampCompact() + ".json");
+                            const std::filesystem::path st_exe = launcher_exe;
+                            selftest_thread = std::thread([&, st_exe, st_out, gpu_heap_flag]() {
+                                lilith::SelfTestReport rep;
+                                std::string err;
+                                const bool ok = lilith::RunSelfTestProcess(st_exe, st_out, gpu_heap_flag, 60000, rep, err);
+                                std::lock_guard<std::mutex> st_lock(selftest_mutex);
+                                if (ok) {
+                                    selftest_report = rep;
+                                    selftest_has_report = true;
+                                    selftest_saved_path = st_out.string();
+                                    selftest_error.clear();
+                                } else {
+                                    selftest_error = err;
+                                }
+                                selftest_running = false;
+                            });
+                        }
+                    }
+                    ImGui::SameLine(0.0f, 14.0f * s);
+                    if (st_running) {
+                        ImGui::PushFont(fonts.body);
+                        ImGui::TextColored(Rgba(kColInfo), "%s", Tr("Running self-test helper process..."));
+                        ImGui::PopFont();
+                    } else if (st_has_report) {
+                        const int st_pass = st_report.Count(lilith::SelfTestStatus::kPass);
+                        const int st_warn = st_report.Count(lilith::SelfTestStatus::kWarn);
+                        const int st_fail = st_report.Count(lilith::SelfTestStatus::kFail);
+                        ImGui::PushFont(fonts.body);
+                        const std::string st_pass_l = std::string(Tr("Pass")) + ": ";
+                        const std::string st_warn_l = std::string(Tr("Warn")) + ": ";
+                        const std::string st_fail_l = std::string(Tr("Fail")) + ": ";
+                        ImGui::TextColored(Rgba(st_fail > 0 ? kColFail : (st_warn > 0 ? kColWarn : kColOk)), "%s%d   %s%d   %s%d",
+                                           st_pass_l.c_str(), st_pass, st_warn_l.c_str(), st_warn, st_fail_l.c_str(), st_fail);
+                        ImGui::PopFont();
+                        ImGui::SameLine(0.0f, 16.0f * s);
+                        if (DrawGhostPillButton("st_copy", Tr("Copy Report"), ImVec2(148.0f * s, 34.0f * s), false, s, fonts.small)) {
+                            const std::string txt = st_report.ToText();
+                            SDL_SetClipboardText(txt.c_str());
+                            show_toast(Tr("Self-test report copied"), kColInfo);
+                        }
+                        ImGui::SameLine(0.0f, 8.0f * s);
+                        if (DrawGhostPillButton("st_open", Tr("Open Diagnostics Folder"), ImVec2(220.0f * s, 34.0f * s), false, s, fonts.small)) {
+                            std::error_code oec;
+                            const std::filesystem::path diag_dir = std::filesystem::path(cfg.data_root) / "diagnostics";
+                            std::filesystem::create_directories(diag_dir, oec);
+                            OpenDirectoryInExplorer(diag_dir);
+                        }
+                    } else {
+                        ImGui::PushFont(fonts.body);
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Not run yet."));
+                        ImGui::PopFont();
+                    }
+                    if (!st_error.empty()) {
+                        ImGui::SetCursorPos(ImVec2(20.0f * s, 64.0f * s));
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(kColFail), "%s: %s", Tr("Self-test failed"), st_error.c_str());
+                        ImGui::PopFont();
+                    }
+
+                    if (st_has_report) {
+                        float sy = 68.0f * s;
+                        if (!st_saved.empty()) {
+                            ImGui::SetCursorPos(ImVec2(20.0f * s, sy));
+                            ImGui::PushFont(fonts.small);
+                            ImGui::TextColored(Rgba(kColTextMuted), "%s: %s  |  %s", Tr("Saved"), st_saved.c_str(), st_report.timestamp.c_str());
+                            ImGui::PopFont();
+                            sy += 26.0f * s;
+                        }
+                        for (const auto& row : st_report.rows) {
+                            ImGui::SetCursorPos(ImVec2(20.0f * s, sy));
+                            ImGui::PushFont(fonts.body_bold);
+                            const std::uint32_t rc = row.status == lilith::SelfTestStatus::kPass ? kColOk
+                                : (row.status == lilith::SelfTestStatus::kWarn ? kColWarn
+                                   : (row.status == lilith::SelfTestStatus::kFail ? kColFail : kColInfo));
+                            ImGui::TextColored(Rgba(rc), "[%-4s]", lilith::SelfTestStatusName(row.status));
+                            ImGui::SameLine(0.0f, 8.0f * s);
+                            ImGui::TextColored(Rgba(kColWhite), "%s", row.title.c_str());
+                            ImGui::PopFont();
+                            ImGui::SameLine(0.0f, 16.0f * s);
+                            ImGui::PushFont(fonts.small);
+                            ImGui::TextColored(Rgba(kColTextSub), "%s", row.value.c_str());
+                            if (!row.setting.empty()) {
+                                const SettingsSubTab target_sub =
+                                    row.setting == "Graphics" ? SettingsSubTab::kGraphics
+                                    : (row.setting == "Display" ? SettingsSubTab::kDisplay : SettingsSubTab::kAdvanced);
+                                ImGui::SameLine(0.0f, 14.0f * s);
+                                ImGui::PushID(row.id.c_str());
+                                if (DrawGhostPillButton("st_fix", Tr("Open setting"), ImVec2(126.0f * s, 28.0f * s), false, s, fonts.small)) {
+                                    settings_sub = target_sub;
+                                    active_tab = TopTab::kSettings;
+                                }
+                                ImGui::PopID();
+                            }
+                            ImGui::SetCursorPos(ImVec2(78.0f * s, sy + 22.0f * s));
+                            ImGui::PushTextWrapPos(cw - 40.0f * s);
+                            ImGui::TextColored(Rgba(kColTextMuted), "%s", row.detail.c_str());
+                            ImGui::PopTextWrapPos();
+                            ImGui::PopFont();
+                            sy += 54.0f * s;
+                        }
+                    } else if (!st_running) {
+                        ImGui::SetCursorPos(ImVec2(20.0f * s, 68.0f * s));
+                        ImGui::PushFont(fonts.small);
+                        ImGui::PushTextWrapPos(cw - 40.0f * s);
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s",
+                                           Tr("Checks the selected GPU adapter, D3D12 feature level (SM 6.6, Enhanced Barriers, Mesh Shaders, DXR), Resizable BAR / GPU upload heap state, a small shader compile, a hidden swap-chain present loop, and commit/page-file headroom against 24 GB. Requires no network and changes no settings."));
+                        ImGui::PopTextWrapPos();
+                        ImGui::PopFont();
+                    }
                     ImGui::EndChild();
                     ImGui::PopStyleColor();
                 } else {
@@ -6716,6 +6903,7 @@ int main(int argc, char** argv) {
         SDL_RenderPresent(renderer);
     }
 
+    if (selftest_thread.joinable()) selftest_thread.join();
     if (doctor_thread.joinable()) doctor_thread.join();
     if (preflight_thread.joinable()) preflight_thread.join();
     if (win_events_thread.joinable()) win_events_thread.join();

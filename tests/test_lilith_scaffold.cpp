@@ -29,6 +29,7 @@
 #include "lilith_preflight.hpp"
 #include "lilith_shaders.hpp"
 #include "lilith_benchmark.hpp"
+#include "lilith_selftest.hpp"
 #include "lilith_runner.hpp"
 #include "lilith_scaffold.hpp"
 #include "sx_check.h"
@@ -1960,6 +1961,108 @@ int main() {
         SX_REQUIRE(preset_variants[2].label == "quality");
 
         std::filesystem::remove_all(bench_tmp, bec);
+    }
+
+    // #6 Check my PC self-test pure evaluation, JSON round-trip.
+    {
+        const unsigned long long gb = 1024ULL * 1024ULL * 1024ULL;
+        lilith::MemoryRoomInputs mi;
+        mi.total_ram_bytes = 32ULL * gb;
+        mi.commit_available_bytes = 30ULL * gb;
+        mi.commit_limit_bytes = 40ULL * gb;
+        mi.pagefile_system_managed = true;
+        mi.c_free_bytes = 200ULL * gb;
+        auto rows = lilith::EvaluateMemorySelfTest(mi);
+        SX_REQUIRE(rows.size() == 3);
+        SX_REQUIRE(rows[0].id == "memory" && rows[0].status == lilith::SelfTestStatus::kPass);
+        SX_REQUIRE(rows[1].id == "pagefile" && rows[1].status == lilith::SelfTestStatus::kPass);
+        SX_REQUIRE(rows[2].id == "ram" && rows[2].status == lilith::SelfTestStatus::kPass);
+
+        mi.total_ram_bytes = 16ULL * gb;
+        mi.commit_available_bytes = 8ULL * gb;
+        rows = lilith::EvaluateMemorySelfTest(mi);
+        SX_REQUIRE(rows[0].status == lilith::SelfTestStatus::kWarn);  // system managed can grow
+        SX_REQUIRE(rows[2].status == lilith::SelfTestStatus::kWarn);  // low RAM flag
+        SX_REQUIRE(rows[2].value.find("20 GB or less") != std::string::npos);
+
+        mi.pagefile_system_managed = false;
+        mi.pagefile_max_mb = 8192;
+        rows = lilith::EvaluateMemorySelfTest(mi);
+        SX_REQUIRE(rows[0].status == lilith::SelfTestStatus::kWarn);
+        SX_REQUIRE(rows[1].status == lilith::SelfTestStatus::kWarn);
+        SX_REQUIRE(rows[1].value.find("8.0 GB") != std::string::npos);
+
+        mi.pagefile_max_mb = 65536;
+        rows = lilith::EvaluateMemorySelfTest(mi);
+        SX_REQUIRE(rows[1].status == lilith::SelfTestStatus::kPass);
+
+        // Short commit + nearly full disk is a distinct failure from a capped page file.
+        mi.pagefile_system_managed = true;
+        mi.c_free_bytes = 1ULL * gb;
+        rows = lilith::EvaluateMemorySelfTest(mi);
+        SX_REQUIRE(rows[0].status == lilith::SelfTestStatus::kFail);
+        SX_REQUIRE(rows[0].detail.find("cannot grow") != std::string::npos);
+
+        const auto feat_ok = lilith::EvaluateFeatureRow(true, true, true, true, true);
+        SX_REQUIRE(feat_ok.status == lilith::SelfTestStatus::kPass);
+        const auto feat_warn = lilith::EvaluateFeatureRow(true, true, true, false, true);
+        SX_REQUIRE(feat_warn.status == lilith::SelfTestStatus::kWarn);
+        SX_REQUIRE(feat_warn.detail.find("DXR 1.1") != std::string::npos);
+        const auto feat_fail = lilith::EvaluateFeatureRow(false, false, false, false, false);
+        SX_REQUIRE(feat_fail.status == lilith::SelfTestStatus::kFail);
+
+        lilith::SelfTestReport rep;
+        rep.completed = true;
+        rep.timestamp = "20261230T000000Z";
+        lilith::SelfTestRow r1;
+        r1.id = "adapter";
+        r1.title = "GPU adapter";
+        r1.status = lilith::SelfTestStatus::kPass;
+        r1.value = "Test GPU / NVIDIA / 8.0 GB VRAM / driver 1.2.3";
+        r1.detail = "Primary adapter picked by dedicated video memory.";
+        r1.setting = "Display";
+        rep.rows.push_back(r1);
+        lilith::SelfTestRow r2;
+        r2.id = "rebar";
+        r2.title = "Resizable BAR / GPU heap";
+        r2.status = lilith::SelfTestStatus::kWarn;
+        r2.value = "Unknown";
+        r2.detail = "Enable in BIOS.";
+        r2.setting = "Advanced";
+        rep.rows.push_back(r2);
+        SX_REQUIRE(rep.Count(lilith::SelfTestStatus::kPass) == 1);
+        SX_REQUIRE(rep.Count(lilith::SelfTestStatus::kWarn) == 1);
+        SX_REQUIRE(rep.Count(lilith::SelfTestStatus::kFail) == 0);
+        const std::string json_text = rep.ToJson();
+        SX_REQUIRE(json_text.find("lilith.selftest.v1") != std::string::npos);
+        lilith::SelfTestReport parsed;
+        std::string perr;
+        SX_REQUIRE(lilith::ParseSelfTestJson(json_text, parsed, perr));
+        SX_REQUIRE(perr.empty());
+        SX_REQUIRE(parsed.completed && parsed.timestamp == "20261230T000000Z");
+        SX_REQUIRE(parsed.rows.size() == 2);
+        SX_REQUIRE(parsed.rows[0].id == "adapter" && parsed.rows[0].status == lilith::SelfTestStatus::kPass);
+        SX_REQUIRE(parsed.rows[0].setting == "Display");
+        SX_REQUIRE(parsed.rows[1].status == lilith::SelfTestStatus::kWarn);
+        const std::string text = rep.ToText();
+        SX_REQUIRE(text.find("[warn] Resizable BAR / GPU heap") != std::string::npos);
+        SX_REQUIRE(text.find("1 pass, 1 warn, 0 fail") != std::string::npos);
+        lilith::SelfTestReport bad;
+        SX_REQUIRE(!lilith::ParseSelfTestJson("{\"schema\":\"other\"}", bad, perr));
+        SX_REQUIRE(!perr.empty());
+        SX_REQUIRE(lilith::ParseSelfTestStatus("fail") == lilith::SelfTestStatus::kFail);
+        SX_REQUIRE(lilith::ParseSelfTestStatus("weird") == lilith::SelfTestStatus::kInfo);
+
+        const std::filesystem::path st_path = std::filesystem::temp_directory_path() / "lilith-selftest-test" / "report.json";
+        std::string werr;
+        SX_REQUIRE(rep.SaveJson(st_path, werr));
+        SX_REQUIRE(werr.empty());
+        lilith::SelfTestReport loaded;
+        SX_REQUIRE(lilith::ParseSelfTestJson(std::string(""), loaded, perr) == false);
+        lilith::SelfTestReport loaded_file;
+        SX_REQUIRE(lilith::ParseSelfTestJson(json_text, loaded_file, perr));
+        std::error_code rec;
+        std::filesystem::remove_all(st_path.parent_path(), rec);
     }
 
     std::cout << "[test_lilith_scaffold] PASSED (" << banner << ")\n";
