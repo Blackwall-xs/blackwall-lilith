@@ -20,9 +20,11 @@
 #include "imgui_impl_sdlrenderer3.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <filesystem>
 #include <mutex>
 #include <string>
@@ -977,6 +979,11 @@ void StartWarmup(
     }
 }
 
+std::string LowerAsciiMod(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1373,6 +1380,12 @@ int main(int argc, char** argv) {
     char new_profile_name[64] = {};
     std::string pending_restore_backup_id;
     std::string pending_delete_mod_name;
+    std::string mod_readme_title;
+    std::string mod_readme_text;
+    std::filesystem::path mod_preview_path;
+    SDL_Texture* mod_preview_tex = nullptr;
+    bool mod_readme_open_request = false;
+    std::map<std::string, lilith::ModUpdateCheck> mod_update_checks;
     std::string pending_delete_save_name;
     std::string pending_delete_backup_id;
     std::mutex update_mutex;
@@ -4850,7 +4863,111 @@ int main(int argc, char** argv) {
                         }
                     }
                 }
-                const auto mods = lilith::ListCompatMods(active_mods_dir);
+                // #8: packs, conflicts and tidy inside the scrollable list.
+                {
+                    const std::filesystem::path packs_path = active_mods_dir / "packs.json";
+                    std::error_code pcec;
+                    if (std::filesystem::exists(packs_path, pcec)) {
+                        std::string pkerr;
+                        const auto packs = lilith::LoadModPacks(packs_path, pkerr);
+                        ImGui::SetCursorPosX(18.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        if (!pkerr.empty()) {
+                            ImGui::TextColored(Rgba(kColFail), "%s: %s", Tr("Packs error"), pkerr.c_str());
+                        } else {
+                            ImGui::TextColored(Rgba(kColTextSub), "%s (%d)", Tr("Packs"), static_cast<int>(packs.size()));
+                        }
+                        ImGui::PopFont();
+                        for (const auto& pk : packs) {
+                            ImGui::PushID(("pack_" + pk.id).c_str());
+                            ImGui::SetCursorPosX(30.0f * s);
+                            ImGui::PushFont(fonts.small);
+                            ImGui::TextColored(Rgba(kColTextMuted), "%s (%d %s)", pk.name.c_str(), static_cast<int>(pk.mods.size()),
+                                               Tr("mods"));
+                            ImGui::PopFont();
+                            ImGui::SameLine(0.0f, 12.0f * s);
+                            if (ImGui::SmallButton(Tr("Enable pack"))) {
+                                std::vector<std::string> changed;
+                                std::string perr;
+                                const bool ok = lilith::ApplyModPack(pk, active_mods_dir, true, changed, perr);
+                                mods_status_text = ok ? (pk.name + ": " + Tr("enabled") + " " + std::to_string(changed.size()))
+                                                      : perr;
+                                mods_status_col = ok ? kColOk : kColWarn;
+                            }
+                            ImGui::SameLine(0.0f, 6.0f * s);
+                            if (ImGui::SmallButton(Tr("Disable pack"))) {
+                                std::vector<std::string> changed;
+                                std::string perr;
+                                const bool ok = lilith::ApplyModPack(pk, active_mods_dir, false, changed, perr);
+                                mods_status_text = ok ? (pk.name + ": " + Tr("disabled") + " " + std::to_string(changed.size()))
+                                                      : perr;
+                                mods_status_col = ok ? kColOk : kColWarn;
+                            }
+                            ImGui::PopID();
+                        }
+                    }
+                    const auto conflicts = lilith::DetectModConflicts(active_mods_dir);
+                    if (!conflicts.empty()) {
+                        ImGui::PushFont(fonts.small);
+                        for (const auto& cf : conflicts) {
+                            ImGui::SetCursorPosX(18.0f * s);
+                            ImGui::TextColored(Rgba(kColWarn), "%s: %s <> %s (%s)", Tr("Conflict"), cf.a.c_str(), cf.b.c_str(),
+                                               cf.reason.c_str());
+                        }
+                        ImGui::PopFont();
+                    }
+                    const lilith::ModTidyPlan tidy_plan = lilith::PlanModTidy(active_mods_dir);
+                    if (!tidy_plan.items.empty()) {
+                        ImGui::SetCursorPosX(18.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(kColWarn), "%s: %d (%s)", Tr("Unused files"), static_cast<int>(tidy_plan.items.size()),
+                                           FormatBytesShort(tidy_plan.total_bytes).c_str());
+                        ImGui::PopFont();
+                        ImGui::SameLine(0.0f, 10.0f * s);
+                        if (ImGui::SmallButton(Tr("Tidy to backup"))) {
+                            std::filesystem::path moved_to;
+                            std::uint64_t freed = 0;
+                            std::string terr;
+                            const std::filesystem::path backup_root =
+                                std::filesystem::path(cfg.data_root) / "mod-backups" / lilith::CurrentUtcTimestampCompact();
+                            if (lilith::MoveModTidy(tidy_plan, active_mods_dir, backup_root, moved_to, freed, terr)) {
+                                mods_status_text = std::string(Tr("Moved to backup")) + ": " + FormatBytesShort(freed);
+                                mods_status_col = kColOk;
+                                show_toast(Tr("Unused mod files moved to backup"), kColOk);
+                            } else {
+                                mods_status_text = terr;
+                                mods_status_col = kColFail;
+                            }
+                        }
+                    }
+                }
+                ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
+
+                std::vector<lilith::ModEntry> mods;
+                for (const auto& em : lilith::ListCompatMods(active_mods_dir)) {
+                    const std::string low_name = LowerAsciiMod(em.file_name);
+                    if (low_name == "packs.json" || low_name == "tools.json" || low_name == "load-order.txt" ||
+                        low_name == "all-off.txt" || low_name == "disabled") {
+                        continue;
+                    }
+                    if (low_name.size() > 9 && low_name.compare(low_name.size() - 9, 9, ".mod.json") == 0) continue;
+                    if (em.is_dir) {
+                        bool has_binary = false;
+                        std::error_code bec;
+                        for (const auto& sub : std::filesystem::recursive_directory_iterator(
+                                 em.full_path, std::filesystem::directory_options::skip_permission_denied, bec)) {
+                            if (bec) break;
+                            if (!sub.is_regular_file(bec)) continue;
+                            const std::string ext = LowerAsciiMod(sub.path().extension().string());
+                            if (ext == ".dll" || ext == ".asi") {
+                                has_binary = true;
+                                break;
+                            }
+                        }
+                        if (!has_binary) continue;
+                    }
+                    mods.push_back(em);
+                }
                 if (mods.empty()) {
                     ImGui::SetCursorPos(ImVec2(22.0f * s, 22.0f * s));
                     ImGui::PushFont(fonts.body);
@@ -4859,12 +4976,17 @@ int main(int argc, char** argv) {
                 } else {
                     for (const auto& m : mods) {
                         ImGui::PushID(m.file_name.c_str());
+                        std::string man_err;
+                        const lilith::ModManifest manifest =
+                            lilith::LoadModManifest(m.full_path, m.is_dir, active_mods_dir, man_err);
                         ImGui::SetCursorPosX(18.0f * s);
                         bool en = m.enabled;
                         if (DrawCapsuleToggle("m_en", &en, s)) {
                             std::string merr;
                             if (lilith::ToggleCompatMod(m, en, merr)) {
-                                mods_status_text = m.name + (en ? " enabled" : " disabled");
+                                std::string syerr;
+                                lilith::SyncLoadOrderWithMods(active_mods_dir, syerr);
+                                mods_status_text = (manifest.has_manifest ? manifest.name : m.name) + (en ? " enabled" : " disabled");
                                 mods_status_col = kColOk;
                             } else {
                                 mods_status_text = merr;
@@ -4877,6 +4999,18 @@ int main(int argc, char** argv) {
                                            "%s %s%s", m.is_dir ? "[MOD]" : "[FILE]", m.name.c_str(),
                                            m.enabled ? "" : Tr(" (disabled)"));
                         ImGui::PopFont();
+                        const int order_idx = lilith::LoadOrderIndex(active_mods_dir, m.file_name);
+                        if (!m.enabled || order_idx < 0) {
+                            ImGui::SameLine(0.0f, 10.0f * s);
+                            ImGui::PushFont(fonts.small);
+                            ImGui::TextColored(Rgba(kColTextMuted), "%s", m.enabled ? "" : Tr("off"));
+                            ImGui::PopFont();
+                        } else {
+                            ImGui::SameLine(0.0f, 10.0f * s);
+                            ImGui::PushFont(fonts.small);
+                            ImGui::TextColored(Rgba(kColTextMuted), "#%d", order_idx + 1);
+                            ImGui::PopFont();
+                        }
                         if (!m.is_dir) {
                             ImGui::SameLine(cw - 210.0f * s);
                             ImGui::PushFont(fonts.small);
@@ -4888,7 +5022,83 @@ int main(int argc, char** argv) {
                             pending_delete_mod_name = m.file_name;
                             ImGui::OpenPopup("delete_mod_confirm");
                         }
+                        // Mod card line: manifest details, badges, readme and update actions.
+                        const std::string card_name = manifest.has_manifest ? manifest.name : m.name;
+                        if (manifest.has_manifest || !manifest.description.empty()) {
+                            ImGui::SetCursorPosX(64.0f * s);
+                            ImGui::PushFont(fonts.small);
+                            std::string meta;
+                            if (!manifest.version.empty()) meta += "v" + manifest.version;
+                            if (!manifest.author.empty()) meta += (meta.empty() ? "" : "  ") + std::string(Tr("by")) + " " + manifest.author;
+                            if (!manifest.description.empty()) meta += (meta.empty() ? "" : "  -  ") + manifest.description;
+                            ImGui::PushTextWrapPos(cw - 30.0f * s);
+                            ImGui::TextColored(Rgba(kColTextMuted), "%s", meta.c_str());
+                            ImGui::PopTextWrapPos();
+                            ImGui::PopFont();
+                        }
+                        ImGui::SetCursorPosX(64.0f * s);
+                        {
+                            std::string rtext;
+                            std::filesystem::path rpath;
+                            const bool has_readme =
+                                lilith::LoadModReadme(manifest, m.full_path, m.is_dir, active_mods_dir, rtext, rpath);
+                            if (has_readme && ImGui::SmallButton(Tr("Readme"))) {
+                                mod_readme_title = card_name;
+                                mod_readme_text = rtext;
+                                mod_preview_path.clear();
+                                if (mod_preview_tex != nullptr) {
+                                    SDL_DestroyTexture(mod_preview_tex);
+                                    mod_preview_tex = nullptr;
+                                }
+                                std::filesystem::path pv;
+                                if (lilith::ResolveModPreviewPath(manifest, m.full_path, m.is_dir, active_mods_dir, pv)) {
+                                    mod_preview_path = pv;
+                                    if (LowerAsciiMod(pv.extension().string()) == ".bmp") {
+                                        SDL_Surface* psurf = SDL_LoadBMP(pv.string().c_str());
+                                        if (psurf != nullptr) {
+                                            mod_preview_tex = SDL_CreateTextureFromSurface(renderer, psurf);
+                                            SDL_DestroySurface(psurf);
+                                        }
+                                    }
+                                }
+                                mod_readme_open_request = true;
+                            }
+                            if (!manifest.source_url.empty()) {
+                                if (has_readme) ImGui::SameLine(0.0f, 6.0f * s);
+                                if (ImGui::SmallButton(Tr("Check update"))) {
+                                    lilith::ModUpdateCheck chk =
+                                        lilith::CheckModUpdate(manifest, cfg.offline_mode, true);
+                                    mods_status_text = card_name + ": " + chk.detail;
+                                    mods_status_col = chk.state == lilith::ModUpdateState::kUpdateAvailable ? kColWarn
+                                        : (chk.state == lilith::ModUpdateState::kUpToDate ? kColOk : kColTextMuted);
+                                    mod_update_checks[m.file_name] = chk;
+                                }
+                                const auto uchk = mod_update_checks.find(m.file_name);
+                                if (uchk != mod_update_checks.end() &&
+                                    uchk->second.state == lilith::ModUpdateState::kUpdateAvailable) {
+                                    ImGui::SameLine(0.0f, 6.0f * s);
+                                    if (ImGui::SmallButton(Tr("Install update"))) {
+                                        std::string uerr;
+                                        if (lilith::StageModUpdate(manifest, m.full_path, m.is_dir, active_mods_dir,
+                                                                   uchk->second.info, uerr)) {
+                                            mods_status_text = card_name + ": " + Tr("update installed");
+                                            mods_status_col = kColOk;
+                                            show_toast(Tr("Mod update installed"), kColOk);
+                                            mod_update_checks.erase(m.file_name);
+                                        } else {
+                                            mods_status_text = uerr;
+                                            mods_status_col = kColFail;
+                                        }
+                                    }
+                                    ImGui::SameLine(0.0f, 6.0f * s);
+                                    ImGui::PushFont(fonts.small);
+                                    ImGui::TextColored(Rgba(kColWarn), "%s %s", Tr("Update"), uchk->second.info.version.c_str());
+                                    ImGui::PopFont();
+                                }
+                            }
+                        }
                         ImGui::PopID();
+                        ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
                     }
                 }
                 if (ImGui::BeginPopupModal("delete_mod_confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -4904,6 +5114,9 @@ int main(int argc, char** argv) {
                                 if (lilith::DeleteCompatMod(m, merr)) {
                                     mods_status_text = std::string(Tr("Deleted")) + ": " + m.name;
                                     mods_status_col = kColOk;
+                                    mod_update_checks.erase(m.file_name);
+                                    std::string syerr;
+                                    lilith::SyncLoadOrderWithMods(active_mods_dir, syerr);
                                     show_toast(Tr("Mod deleted"), kColOk);
                                 } else {
                                     mods_status_text = merr;
@@ -4919,6 +5132,35 @@ int main(int argc, char** argv) {
                     ImGui::SameLine();
                     if (ImGui::Button(Tr("Cancel"), ImVec2(100.0f * s, 34.0f * s))) {
                         pending_delete_mod_name.clear();
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::EndPopup();
+                }
+                if (mod_readme_open_request) {
+                    ImGui::OpenPopup("mod_readme_view");
+                    mod_readme_open_request = false;
+                }
+                if (ImGui::BeginPopupModal("mod_readme_view", nullptr,
+                                           ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar)) {
+                    if (ImGui::IsWindowAppearing()) ImGui::SetWindowSize(ImVec2(680.0f * s, 520.0f * s));
+                    ImGui::PushFont(fonts.title);
+                    ImGui::TextColored(Rgba(kColWhite), "%s", mod_readme_title.c_str());
+                    ImGui::PopFont();
+                    if (mod_preview_tex != nullptr) {
+                        ImGui::Image(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(mod_preview_tex)),
+                                     ImVec2(240.0f * s, 135.0f * s));
+                    }
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x09090DFFU));
+                    ImGui::BeginChild("mod_readme_scroll", ImVec2(620.0f * s, 360.0f * s), ImGuiChildFlags_Borders);
+                    ImGui::PushFont(fonts.small);
+                    ImGui::PushTextWrapPos(600.0f * s);
+                    ImGui::TextUnformatted(mod_readme_text.c_str());
+                    ImGui::PopTextWrapPos();
+                    ImGui::PopFont();
+                    ImGui::EndChild();
+                    ImGui::PopStyleColor();
+                    ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                    if (ImGui::Button(Tr("Close"), ImVec2(120.0f * s, 34.0f * s))) {
                         ImGui::CloseCurrentPopup();
                     }
                     ImGui::EndPopup();
