@@ -108,6 +108,28 @@ bool PrepareProgress::FeedLine(std::string_view raw) {
         saw_scanning = true;
         return true;
     }
+    if (StartsWith(line, "check ")) {
+        const char* p = line.c_str() + 6;
+        auto skip_ws = [](const char*& q) {
+            while (*q == ' ' || *q == '\t') ++q;
+        };
+        skip_ws(p);
+        std::uint64_t r = 0, w = 0, a = 0;
+        bool ok = Expect(p, "ready=") && ReadU64(p, r);
+        skip_ws(p);
+        ok = ok && Expect(p, "waiting=") && ReadU64(p, w);
+        skip_ws(p);
+        ok = ok && Expect(p, "ahead=") && ReadU64(p, a);
+        if (!ok) return false;
+        ready_count = r;
+        waiting_count = w;
+        ahead_count = a;
+        saw_check = true;
+        return true;
+    }
+    if (StartsWith(line, "control ")) {
+        return true;
+    }
     if (StartsWith(line, "cache_dir")) {
         std::size_t pos = line.find(' ');
         while (pos != std::string::npos && line[pos] == ' ') ++pos;
@@ -158,6 +180,25 @@ bool PrepareProgress::FeedLine(std::string_view raw) {
         }
     }
     return false;
+}
+
+ShaderPrepState DeriveShaderPrepState(const PrepareProgress& progress) {
+    if (progress.saw_summary || (progress.saw_check && progress.waiting_count == 0)) {
+        return ShaderPrepState::kReady;
+    }
+    if (progress.saw_check || progress.saw_progress || progress.saw_scanning || progress.saw_cache_dir) {
+        return ShaderPrepState::kWaiting;
+    }
+    return ShaderPrepState::kUnknown;
+}
+
+std::string FormatShaderThreadsCommand(int worker_cap) {
+    if (worker_cap < 0) worker_cap = 0;
+    return "threads " + std::to_string(worker_cap);
+}
+
+std::string FormatShaderQuietCommand(bool quiet) {
+    return quiet ? "quiet on" : "quiet off";
 }
 
 DirUsage ScanDirectoryUsage(const std::filesystem::path& dir, std::size_t max_files) {

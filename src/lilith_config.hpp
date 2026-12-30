@@ -53,6 +53,9 @@ struct LauncherConfig {
     std::string gpu_backend = "d3d12";
     int frame_cap = -1;
     int pipeline_workers = 0;
+    // Shader warm-up helper controls (#7).
+    int shader_thread_cap = 0;            // 0 = all CPUs
+    bool shader_quiet_background = true;  // idle priority with EcoQoS
     bool safe_mode = false;
     bool auto_safe_mode_retry = true;
     bool dred_enabled = false;

@@ -504,13 +504,15 @@ bool ChildProcessRunner::Start(
     const std::filesystem::path& logs_dir,
     BoundedLogBuffer& log_buffer,
     bool dry_run_warmup,
-    std::string& error_out) {
+    std::string& error_out,
+    bool stdin_pipe) {
     error_out.clear();
     if (IsRunning()) {
         error_out = "A child process is already running.";
         return false;
     }
     JoinThreads();
+    CloseStdin();
 
     std::error_code ec;
     const std::filesystem::path effective_logs_dir =
@@ -559,25 +561,33 @@ bool ChildProcessRunner::Start(
     HANDLE stdout_w = nullptr;
     HANDLE stderr_r = nullptr;
     HANDLE stderr_w = nullptr;
+    HANDLE stdin_r = nullptr;
+    HANDLE stdin_w = nullptr;
     if (!CreatePipe(&stdout_r, &stdout_w, &sa, 0) ||
-        !CreatePipe(&stderr_r, &stderr_w, &sa, 0)) {
+        !CreatePipe(&stderr_r, &stderr_w, &sa, 0) ||
+        (stdin_pipe && !CreatePipe(&stdin_r, &stdin_w, &sa, 0))) {
         if (stdout_r) CloseHandle(stdout_r);
         if (stdout_w) CloseHandle(stdout_w);
         if (stderr_r) CloseHandle(stderr_r);
         if (stderr_w) CloseHandle(stderr_w);
+        if (stdin_r) CloseHandle(stdin_r);
+        if (stdin_w) CloseHandle(stdin_w);
         CloseHandle(job);
         error_out = "CreatePipe failed";
         return false;
     }
     SetHandleInformation(stdout_r, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(stderr_r, HANDLE_FLAG_INHERIT, 0);
+    if (stdin_w != nullptr) SetHandleInformation(stdin_w, HANDLE_FLAG_INHERIT, 0);
 
-    HANDLE nul_in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE nul_in = stdin_pipe ? INVALID_HANDLE_VALUE
+                               : CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
 
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = nul_in != INVALID_HANDLE_VALUE ? nul_in : nullptr;
+    si.hStdInput = stdin_pipe ? stdin_r : (nul_in != INVALID_HANDLE_VALUE ? nul_in : nullptr);
     si.hStdOutput = stdout_w;
     si.hStdError = stderr_w;
 
@@ -602,6 +612,7 @@ bool ChildProcessRunner::Start(
 
     CloseHandle(stdout_w);
     CloseHandle(stderr_w);
+    if (stdin_r != nullptr) CloseHandle(stdin_r);
     if (nul_in != INVALID_HANDLE_VALUE) {
         CloseHandle(nul_in);
     }
@@ -610,6 +621,7 @@ bool ChildProcessRunner::Start(
         const DWORD err = GetLastError();
         CloseHandle(stdout_r);
         CloseHandle(stderr_r);
+        if (stdin_w != nullptr) CloseHandle(stdin_w);
         CloseHandle(job);
         error_out = "CreateProcessW failed (Win32 error " + std::to_string(err) + ") for: " + cmd.command_line;
         return false;
@@ -622,6 +634,7 @@ bool ChildProcessRunner::Start(
     job_handle_ = job;
     process_handle_ = pi.hProcess;
     process_id_ = pi.dwProcessId;
+    stdin_write_ = stdin_w;
     running_.store(true);
 
     log_buffer.Push(LogSignal::kStage, "lilith",
@@ -760,6 +773,7 @@ bool ChildProcessRunner::Start(
             "lilith",
             "Process exited with code " + std::to_string(exit_code) +
                 " (" + RunOutcomeName(outcome) + ")");
+        CloseStdin();
         running_.store(false);
     });
 
@@ -829,6 +843,30 @@ PrepareProgress ChildProcessRunner::PrepareProgressCopy() const {
     return prepare_progress_;
 }
 
+bool ChildProcessRunner::SendStdinLine(std::string_view line) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+#if defined(_WIN32)
+    if (stdin_write_ == nullptr) return false;
+    std::string data(line);
+    data.push_back('\n');
+    DWORD written = 0;
+    return WriteFile(static_cast<HANDLE>(stdin_write_), data.data(), static_cast<DWORD>(data.size()), &written, nullptr) != 0;
+#else
+    (void)line;
+    return false;
+#endif
+}
+
+void ChildProcessRunner::CloseStdin() {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+#if defined(_WIN32)
+    if (stdin_write_ != nullptr) {
+        CloseHandle(static_cast<HANDLE>(stdin_write_));
+        stdin_write_ = nullptr;
+    }
+#endif
+}
+
 bool ChildProcessRunner::IsPaused() const {
     std::lock_guard<std::mutex> lock(state_mutex_);
 #if defined(_WIN32)
@@ -844,6 +882,8 @@ void ChildProcessRunner::RequestStop(std::uint32_t grace_ms) {
     }
     // A suspended child cannot answer the close request; resume it first.
     if (IsPaused()) Resume();
+    // Closing the helper's stdin pipe asks it to end on its own.
+    CloseStdin();
     stop_requested_.store(true);
 #if defined(_WIN32)
     if (process_id_ != 0) {

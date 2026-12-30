@@ -722,9 +722,10 @@ StageCommand BuildStageCommand(
                 if (cfg.compat_renderer == "native") {
                     cmd.args.push_back("--native");
                 }
-                if (cfg.pipeline_workers > 0) {
+                const int warmup_jobs = cfg.shader_thread_cap > 0 ? cfg.shader_thread_cap : cfg.pipeline_workers;
+                if (warmup_jobs > 0) {
                     cmd.args.push_back("--jobs");
-                    cmd.args.push_back(std::to_string(cfg.pipeline_workers));
+                    cmd.args.push_back(std::to_string(warmup_jobs));
                 }
                 cmd.below_normal_priority = true;
                 break;
