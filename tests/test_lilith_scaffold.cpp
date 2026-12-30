@@ -954,8 +954,26 @@ int main() {
         lilith::ApplyCompatibilityPreset(bal, "max-fps");
         SX_REQUIRE(lilith::DetectCompatibilityPreset(bal) == "max-fps");
 
+        lilith::LauncherConfig pw;
+        lilith::ApplyCompatibilityPreset(pw, "portwatch");
+        SX_REQUIRE(lilith::DetectCompatibilityPreset(pw) == "portwatch");
+        SX_REQUIRE(pw.compat_resolution == "3840x2160");
+        SX_REQUIRE(pw.compat_upscaler == "fsr");
+        SX_REQUIRE(pw.compat_upscaler_mode == "quality");
+        SX_REQUIRE(pw.compat_texture_detail == "full");
+        SX_REQUIRE(pw.compat_draw_scale == "100%");
+        SX_REQUIRE(pw.compat_crowd_density == "100%");
+        SX_REQUIRE(pw.compat_traffic_density == "100%");
+        SX_REQUIRE(pw.compat_full_reflections);
+        SX_REQUIRE(pw.compat_frame_generation == "off");
+        SX_REQUIRE(pw.compat_perf_overlay);
+        lilith::ApplyCompatibilityPreset(pw, "quality");
+        SX_REQUIRE(lilith::DetectCompatibilityPreset(pw) == "quality");
+
         lilith::i18n::SetLanguage("pt-PT");
         SX_REQUIRE(std::string(lilith::i18n::Tr("Settings")) != "Settings");
+        lilith::i18n::SetLanguage("pt-BR");
+        SX_REQUIRE(std::string(lilith::i18n::Tr("PortWatch Test")) == "Teste do PortWatch");
         lilith::i18n::SetLanguage("en");
         SX_REQUIRE(std::string(lilith::i18n::Tr("Settings")) == "Settings");
 

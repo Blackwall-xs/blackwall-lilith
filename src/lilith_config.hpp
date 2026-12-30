@@ -189,7 +189,7 @@ struct LauncherConfig {
 };
 
 // Applies a named Compatibility preset ("default", "max-fps", "performance", "balanced",
-// "quality", "max-quality", "series-s", "series-x", "ps5-pro").
+// "quality", "max-quality", "portwatch", "series-s", "series-x", "ps5-pro").
 void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id);
 // Returns matching preset id or "custom".
 std::string DetectCompatibilityPreset(const LauncherConfig& cfg);

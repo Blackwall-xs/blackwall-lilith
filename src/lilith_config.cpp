@@ -1306,6 +1306,25 @@ void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id) {
         cfg.compat_draw_scale = "125%";
         cfg.compat_crowd_density = "125%";
         cfg.compat_traffic_density = "125%";
+    } else if (preset_id == "portwatch") {
+        // PortWatch report preset: 4K output from 1440p, ray tracing on, no
+        // frame generation, and visible FPS. Upscaler stays DLSS/XeSS if
+        // already picked, else FSR. DLSS also turns on the DLSS ray-tracing
+        // path; other upscalers use full-detail reflections only.
+        const bool dlss_rt = cfg.compat_upscaler == "dlss";
+        cfg.compat_resolution = "3840x2160";
+        cfg.compat_upscaler = (cfg.compat_upscaler == "dlss" || cfg.compat_upscaler == "xess") ? cfg.compat_upscaler : "fsr";
+        cfg.compat_upscaler_mode = "quality";
+        cfg.compat_texture_detail = "full";
+        cfg.compat_aniso_16 = true;
+        cfg.compat_full_reflections = true;
+        cfg.compat_draw_scale = "100%";
+        cfg.compat_crowd_density = "100%";
+        cfg.compat_traffic_density = "100%";
+        cfg.compat_ray_reconstruction = dlss_rt ? "on" : "off";
+        cfg.compat_max_rt = dlss_rt;
+        cfg.compat_frame_generation = "off";
+        cfg.compat_perf_overlay = true;
     } else if (preset_id == "series-s") {
         cfg.compat_console = "series-s";
         cfg.compat_upscaler = "fsr";
@@ -1384,6 +1403,12 @@ void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id) {
 }
 
 std::string DetectCompatibilityPreset(const LauncherConfig& cfg) {
+    if (cfg.compat_resolution == "3840x2160" && cfg.compat_upscaler_mode == "quality" &&
+        cfg.compat_texture_detail == "full" && cfg.compat_draw_scale == "100%" &&
+        cfg.compat_crowd_density == "100%" && cfg.compat_traffic_density == "100%" &&
+        cfg.compat_full_reflections && cfg.compat_frame_generation == "off" && cfg.compat_perf_overlay) {
+        return "portwatch";
+    }
     if (cfg.compat_upscaler_mode == "performance" && cfg.compat_texture_detail == "1 level down" &&
         cfg.compat_draw_scale == "50%" && cfg.compat_crowd_density == "50%" && !cfg.compat_full_reflections) {
         return "max-fps";

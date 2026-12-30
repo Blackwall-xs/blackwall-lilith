@@ -330,54 +330,45 @@ void EnableDarkTitleBar(SDL_Window* window) {
 #endif
 }
 
-// SDL cannot maximize a borderless window on Windows, so use the native
-// handle for the custom title-bar window and keep SDL as a fallback.
-HWND LilithNativeWindow(SDL_Window* window) {
-#if defined(_WIN32)
-    if (window == nullptr) return nullptr;
-    return static_cast<HWND>(
-        SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
-#else
-    (void)window;
-    return nullptr;
-#endif
+// The custom-chrome window is borderless, so Windows/SDL do not keep a
+// reliable maximized flag for it. Track maximized state ourselves and fill the
+// usable display area instead of using the native maximize button.
+bool g_lilith_maximized = false;
+int g_lilith_restore_x = 0;
+int g_lilith_restore_y = 0;
+int g_lilith_restore_w = kDefaultBaseWidth;
+int g_lilith_restore_h = kDefaultBaseHeight;
+
+void ApplyLilithMaximize(SDL_Window* window, bool maximize) {
+    if (window == nullptr) return;
+    if (maximize) {
+        if (!g_lilith_maximized) {
+            SDL_GetWindowPosition(window, &g_lilith_restore_x, &g_lilith_restore_y);
+            SDL_GetWindowSize(window, &g_lilith_restore_w, &g_lilith_restore_h);
+        }
+        SDL_Rect usable{};
+        const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+        if (display != 0 && SDL_GetDisplayUsableBounds(display, &usable) &&
+            usable.w > 0 && usable.h > 0) {
+            SDL_SetWindowPosition(window, usable.x, usable.y);
+            SDL_SetWindowSize(window, usable.w, usable.h);
+        } else {
+            SDL_MaximizeWindow(window);
+        }
+        g_lilith_maximized = true;
+    } else {
+        if (g_lilith_maximized) {
+            SDL_SetWindowPosition(window, g_lilith_restore_x, g_lilith_restore_y);
+            SDL_SetWindowSize(window, g_lilith_restore_w, g_lilith_restore_h);
+        }
+        g_lilith_maximized = false;
+    }
 }
 
-void MaximizeLilithWindow(SDL_Window* window) {
-#if defined(_WIN32)
-    if (HWND hwnd = LilithNativeWindow(window)) {
-        // SDL creates the borderless custom-chrome window as WS_POPUP, which
-        // Windows will not maximize. Give it the sizing/maximize style bits
-        // without changing the drawn borderless look, then maximize natively.
-        const LONG_PTR style = GetWindowLongPtr(hwnd, GWL_STYLE);
-        SetWindowLongPtr(hwnd, GWL_STYLE, style | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX);
-        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
-                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
-        ShowWindow(hwnd, SW_MAXIMIZE);
-        return;
-    }
-#endif
-    SDL_MaximizeWindow(window);
-}
+void MaximizeLilithWindow(SDL_Window* window) { ApplyLilithMaximize(window, true); }
+void RestoreLilithWindow(SDL_Window* window) { ApplyLilithMaximize(window, false); }
 
-void RestoreLilithWindow(SDL_Window* window) {
-#if defined(_WIN32)
-    if (HWND hwnd = LilithNativeWindow(window)) {
-        ShowWindow(hwnd, SW_RESTORE);
-        return;
-    }
-#endif
-    SDL_RestoreWindow(window);
-}
-
-bool IsLilithMaximized(SDL_Window* window) {
-#if defined(_WIN32)
-    if (HWND hwnd = LilithNativeWindow(window)) {
-        return IsZoomed(hwnd) != FALSE;
-    }
-#endif
-    return (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) != 0;
-}
+bool IsLilithMaximized(SDL_Window* /*window*/) { return g_lilith_maximized; }
 
 struct HitRect {
     float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
@@ -1926,12 +1917,9 @@ int main(int argc, char** argv) {
     float clear_rgba[4] = {};
     lilith::RgbaToFloat4(kColBg, clear_rgba);
 
-    // The first layout/DPI pass can restore a borderless window after the early
-    // maximize call. Apply it once more just before the first frame so the
-    // launcher always opens maximized.
-    if (!IsLilithMaximized(window)) {
-        MaximizeLilithWindow(window);
-    }
+    // Apply the maximized window bounds once layout/DPI setup is complete so
+    // the launcher always opens maximized.
+    MaximizeLilithWindow(window);
 
     while (running) {
         SDL_Event event;
@@ -1971,11 +1959,13 @@ int main(int argc, char** argv) {
                         window,
                         static_cast<int>(std::lround(static_cast<float>(kMinBaseWidth) * layout_scale)),
                         static_cast<int>(std::lround(static_cast<float>(kMinBaseHeight) * layout_scale)));
-                    if (cw > 0 && ch > 0) {
+                    if (cw > 0 && ch > 0 && !g_lilith_maximized) {
                         SDL_SetWindowSize(
                             window,
                             static_cast<int>(std::lround(static_cast<float>(cw) * ratio)),
                             static_cast<int>(std::lround(static_cast<float>(ch) * ratio)));
+                    } else if (g_lilith_maximized) {
+                        MaximizeLilithWindow(window);
                     }
                     ApplyBlackwallStyle(ImGui::GetStyle(), layout_scale);
                     fonts = RebuildFonts(io, renderer, layout_scale, pixel_density, true);
@@ -2298,6 +2288,7 @@ int main(int argc, char** argv) {
             if (p == "balanced") return Tr("Balanced");
             if (p == "quality") return Tr("Quality");
             if (p == "max-quality") return Tr("Max Quality");
+            if (p == "portwatch") return Tr("PortWatch Test");
             if (p == "custom") return Tr("Custom");
             return Tr("Default");
         };
@@ -3149,20 +3140,35 @@ int main(int argc, char** argv) {
                     return hay.find(search_low) != std::string::npos;
                 };
 
-                // 6-card horizontal Quality Preset bar (on Graphics tab, Compatibility mode).
+                // 7-card horizontal Quality Preset bar (on Graphics tab, Compatibility mode).
                 if (is_compat && settings_sub == SettingsSubTab::kGraphics && search_low.empty()) {
                     const std::string cur_pre = lilith::DetectCompatibilityPreset(cfg);
-                    const char* pre_ids[] = {"max-fps", "performance", "balanced", "quality", "max-quality", "custom"};
-                    const char* pre_lbls[] = {Tr("Max FPS"), Tr("Performance"), Tr("Balanced"), Tr("Quality"), Tr("Max Quality"), Tr("Custom")};
+                    const char* pre_ids[] = {"max-fps", "performance", "balanced", "quality", "max-quality", "portwatch", "custom"};
+                    const char* pre_lbls[] = {Tr("Max FPS"), Tr("Performance"), Tr("Balanced"), Tr("Quality"), Tr("Max Quality"), Tr("PortWatch Test"), Tr("Custom")};
+                    const char* const kPortWatchDesc =
+                        "What a PortWatch report asks for: 4K output from 1440p, ray tracing on, no frame generation, and visible FPS. For 12 GB of VRAM or more. Without a 4K screen, enable DSR or VSR first.";
                     const float pgap = 10.0f * s;
-                    const float card_w = (cw - pgap * 5.0f) / 6.0f;
+                    const float card_w = (cw - pgap * 6.0f) / 7.0f;
                     const float card_h = 56.0f * s;
-                    for (int i = 0; i < 6; ++i) {
+                    for (int i = 0; i < 7; ++i) {
                         const bool active_p = (cur_pre == pre_ids[i]);
                         const ImVec2 pp0 = ImGui::GetCursorScreenPos();
                         ImGui::PushID(i + 700);
                         const bool clicked = ImGui::InvisibleButton("qpre", ImVec2(card_w, card_h));
                         const bool hov = ImGui::IsItemHovered();
+                        if (hov && std::string(pre_ids[i]) == "portwatch") {
+                            insp_title = "PortWatch Test";
+                            insp_desc = kPortWatchDesc;
+                            insp_fps = "High";
+                            insp_vram = "Varies";
+                            ImGui::PushFont(fonts.small);
+                            ImGui::BeginTooltip();
+                            ImGui::PushTextWrapPos(380.0f * s);
+                            ImGui::TextUnformatted(Tr(kPortWatchDesc));
+                            ImGui::PopTextWrapPos();
+                            ImGui::EndTooltip();
+                            ImGui::PopFont();
+                        }
                         ImGui::PopID();
                         ImDrawList* pdl = ImGui::GetWindowDrawList();
                         pdl->AddRectFilled(pp0, ImVec2(pp0.x + card_w, pp0.y + card_h),
@@ -3176,14 +3182,14 @@ int main(int argc, char** argv) {
                         pdl->AddText(ImVec2(pp0.x + (card_w - lsz.x) * 0.5f, pp0.y + (card_h - lsz.y) * 0.5f),
                                      Col(kColWhite), pre_lbls[i]);
                         ImGui::PopFont();
-                        if (clicked && i < 5) {
+                        if (clicked && i < 6) {
                             lilith::LauncherConfig cand = cfg;
                             lilith::ApplyCompatibilityPreset(cand, pre_ids[i]);
                             if (save_candidate(std::move(cand), (std::string("Preset: ") + pre_lbls[i]).c_str())) {
                                 sync_editors_from_cfg();
                             }
                         }
-                        if (i < 5) ImGui::SameLine(0.0f, pgap);
+                        if (i < 6) ImGui::SameLine(0.0f, pgap);
                     }
                     ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
                 }
