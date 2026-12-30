@@ -2198,6 +2198,168 @@ int main() {
         SX_REQUIRE(a != b);
     }
 
+    // #8 mod manifests, readme/preview, packs, load order, conflicts, updates, tidy.
+    {
+        TempDirGuard guard("mods8");
+        const std::filesystem::path mods = guard.path / "mods";
+        std::filesystem::create_directories(mods);
+
+        // Folder mod with manifest, readme and BMP preview.
+        const std::filesystem::path cool = mods / "CoolMod";
+        WriteTextFile(cool / "lilith-mod.json",
+                      R"({"name":"Cool Mod","version":"1.2.0","author":"Author A","description":"A test mod","source":"https://example.invalid/update.json","readme":"README.md","preview":"preview.bmp","conflicts":["Other Mod"]})");
+        WriteTextFile(cool / "README.md", "# Cool Mod\nHello readme.\n");
+        WriteTextFile(cool / "preview.bmp", "BM");
+        WriteTextFile(cool / "plugin.dll", "fake");
+        // File mod with a sidecar manifest.
+        WriteTextFile(mods / "other.asi", "fake");
+        WriteTextFile(mods / "other.asi.mod.json", R"({"name":"Other Mod","version":"0.9","author":"B"})");
+
+        SX_REQUIRE(lilith::IsSafeModRelativePath("README.md"));
+        SX_REQUIRE(lilith::IsSafeModRelativePath("docs/readme.txt"));
+        SX_REQUIRE(!lilith::IsSafeModRelativePath("../escape.txt"));
+        SX_REQUIRE(!lilith::IsSafeModRelativePath("a/../../b"));
+        SX_REQUIRE(!lilith::IsSafeModRelativePath("/abs"));
+        SX_REQUIRE(!lilith::IsSafeModRelativePath("C:drive"));
+        SX_REQUIRE(!lilith::IsSafeModRelativePath(""));
+
+        std::string merr;
+        const lilith::ModManifest dm = lilith::LoadModManifest(cool, true, mods, merr);
+        SX_REQUIRE(merr.empty());
+        SX_REQUIRE(dm.has_manifest && dm.name == "Cool Mod" && dm.version == "1.2.0" && dm.author == "Author A");
+        SX_REQUIRE(dm.description == "A test mod" && dm.source_url == "https://example.invalid/update.json");
+        SX_REQUIRE(dm.conflicts.size() == 1 && dm.conflicts[0] == "Other Mod");
+        const lilith::ModManifest fm = lilith::LoadModManifest(mods / "other.asi", false, mods, merr);
+        SX_REQUIRE(fm.has_manifest && fm.name == "Other Mod" && fm.version == "0.9");
+        // A mod without a manifest still gets a default display name.
+        WriteTextFile(mods / "plain.dll", "fake");
+        const lilith::ModManifest pm = lilith::LoadModManifest(mods / "plain.dll", false, mods, merr);
+        SX_REQUIRE(!pm.has_manifest && pm.name == "plain");
+
+        std::string readme;
+        std::filesystem::path readme_path;
+        SX_REQUIRE(lilith::LoadModReadme(dm, cool, true, mods, readme, readme_path));
+        SX_REQUIRE(readme.find("Hello readme") != std::string::npos);
+        SX_REQUIRE(readme_path.filename() == "README.md");
+        // Traversal readme path is refused.
+        const std::filesystem::path badroot = mods / "BadMod";
+        WriteTextFile(badroot / "lilith-mod.json", R"({"name":"Bad","readme":"../other.asi"})");
+        const lilith::ModManifest bm = lilith::LoadModManifest(badroot, true, mods, merr);
+        readme.clear();
+        readme_path.clear();
+        SX_REQUIRE(!lilith::LoadModReadme(bm, badroot, true, mods, readme, readme_path));
+        std::filesystem::path preview;
+        SX_REQUIRE(lilith::ResolveModPreviewPath(dm, cool, true, mods, preview));
+        SX_REQUIRE(preview.filename() == "preview.bmp");
+        SX_REQUIRE(!lilith::ResolveModPreviewPath(pm, mods / "plain.dll", false, mods, preview));
+
+        // Packs parse (duplicate id skipped) and apply with load-order sync.
+        WriteTextFile(mods / "packs.json",
+                      R"({"packs":[{"id":"starter","name":"Starter Pack","mods":["CoolMod","other.asi"]},{"id":"starter","name":"Dup","mods":[]},{"id":"missing","name":"Maybe","mods":["nope.dll"]}]})");
+        std::string perr;
+        const auto packs = lilith::LoadModPacks(mods / "packs.json", perr);
+        SX_REQUIRE(perr.empty() && packs.size() == 2 && packs[0].id == "starter" && packs[0].mods.size() == 2);
+        SX_REQUIRE(lilith::SyncLoadOrderWithMods(mods, perr));
+        auto order = lilith::LoadLoadOrder(mods);
+        SX_REQUIRE(order.size() == 3);
+        WriteTextFile(mods / "load-order.txt", "plain.dll\nCoolMod\n");
+        SX_REQUIRE(lilith::SyncLoadOrderWithMods(mods, perr));
+        order = lilith::LoadLoadOrder(mods);
+        SX_REQUIRE(order.size() == 3 && order[0] == "plain.dll" && order[1] == "CoolMod");
+        std::vector<std::string> changed;
+        SX_REQUIRE(lilith::ApplyModPack(packs[0], mods, false, changed, perr));
+        SX_REQUIRE(changed.size() == 2 && perr.empty());
+        order = lilith::LoadLoadOrder(mods);
+        SX_REQUIRE(order.size() == 1 && order[0] == "plain.dll");
+        SX_REQUIRE(std::filesystem::exists(mods / "CoolMod.disabled"));
+        SX_REQUIRE(std::filesystem::exists(mods / "other.asi.disabled"));
+        SX_REQUIRE(lilith::LoadOrderIndex(mods, "plain.dll") == 0);
+        SX_REQUIRE(lilith::LoadOrderIndex(mods, "other.asi") == -1);
+        SX_REQUIRE(lilith::ApplyModPack(packs[0], mods, true, changed, perr));
+        SX_REQUIRE(changed.size() == 2 && perr.empty());
+        SX_REQUIRE(lilith::LoadOrderIndex(mods, "CoolMod") >= 0);
+        SX_REQUIRE(!lilith::ApplyModPack(packs[1], mods, true, changed, perr));
+        SX_REQUIRE(perr.find("nope.dll") != std::string::npos);
+
+        // Duplicate and declared conflicts across enabled mods.
+        const auto conflicts0 = lilith::DetectModConflicts(mods);
+        bool saw_declared = false;
+        for (const auto& c : conflicts0) {
+            if (c.reason == "declared conflict") saw_declared = true;
+        }
+        SX_REQUIRE(saw_declared);
+        WriteTextFile(mods / "dupe.asi", "x");
+        WriteTextFile(mods / "dupe.asi.mod.json", R"({"name":"Cool Mod","version":"1.0"})");
+        bool saw_dupe = false;
+        for (const auto& c : lilith::DetectModConflicts(mods)) {
+            if (c.reason == "duplicate mod name") saw_dupe = true;
+        }
+        SX_REQUIRE(saw_dupe);
+
+        // Version compare and update JSON parsing.
+        SX_REQUIRE(lilith::CompareModVersions("1.2.0", "1.10.0") < 0);
+        SX_REQUIRE(lilith::CompareModVersions("2.0", "1.9.9") > 0);
+        SX_REQUIRE(lilith::CompareModVersions("1.0", "1.0.0") == 0);
+        lilith::ModUpdateInfo info;
+        std::string uerr;
+        SX_REQUIRE(lilith::ParseModUpdateJson(
+            R"({"version":"1.3.0","url":"https://example.invalid/cool.zip","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","notes":"fixes"})",
+            info, uerr));
+        SX_REQUIRE(info.version == "1.3.0" && info.download_url == "https://example.invalid/cool.zip");
+        SX_REQUIRE(info.sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        SX_REQUIRE(!lilith::ParseModUpdateJson(R"({"version":"1","url":"http://plain","sha256":"zz"})", info, uerr));
+        SX_REQUIRE(info.version.empty());
+        const lilith::ModUpdateCheck up_to_date = lilith::CheckModUpdate(dm, true, true);
+        SX_REQUIRE(up_to_date.state == lilith::ModUpdateState::kSkippedOffline);
+        const lilith::ModUpdateCheck optin_off = lilith::CheckModUpdate(dm, false, false);
+        SX_REQUIRE(optin_off.state == lilith::ModUpdateState::kSkippedOffline);
+        const lilith::ModUpdateCheck not_cfg = lilith::CheckModUpdate(pm, false, true);
+        SX_REQUIRE(not_cfg.state == lilith::ModUpdateState::kNotConfigured);
+        lilith::ModManifest badsrc = dm;
+        badsrc.source_url = "http://insecure";
+        SX_REQUIRE(lilith::CheckModUpdate(badsrc, false, true).state == lilith::ModUpdateState::kError);
+        lilith::ModUpdateInfo badinfo = info;
+        badinfo.download_url = "http://insecure/x.zip";
+        SX_REQUIRE(!lilith::StageModUpdate(dm, cool, true, mods, badinfo, uerr));
+        badinfo = info;
+        badinfo.sha256 = "short";
+        SX_REQUIRE(!lilith::StageModUpdate(dm, cool, true, mods, badinfo, uerr));
+
+        // Tidy: plan orphaned/unused entries and move them to a backup, never delete.
+        std::filesystem::create_directories(mods / "disabled");
+        WriteTextFile(mods / "disabled" / "oldmod.dll", "oldbytes");
+        WriteTextFile(mods / ".lilith_extract_tmp" / "tmp.dll", "t");
+        std::filesystem::create_directories(mods / "EmptyFolder");
+        WriteTextFile(mods / "JunkFolder" / "notes.log", "junk");
+        WriteTextFile(mods / "orphan.asi.mod.json", R"({"name":"Orphan"})");
+        const lilith::ModTidyPlan plan = lilith::PlanModTidy(mods);
+        bool saw_old = false, saw_tmp = false, saw_empty = false, saw_junk = false, saw_orphan = false;
+        for (const auto& it : plan.items) {
+            const std::string fn = it.path.filename().string();
+            if (fn == "oldmod.dll") saw_old = true;
+            if (fn == ".lilith_extract_tmp") saw_tmp = true;
+            if (fn == "EmptyFolder") saw_empty = true;
+            if (fn == "JunkFolder") saw_junk = true;
+            if (fn == "orphan.asi.mod.json") saw_orphan = true;
+        }
+        SX_REQUIRE(saw_old && saw_tmp && saw_empty && saw_junk && saw_orphan);
+        SX_REQUIRE(plan.total_bytes > 0);
+        // Real mods are never listed.
+        for (const auto& it : plan.items) {
+            SX_REQUIRE(it.path.filename() != "CoolMod" && it.path.filename() != "other.asi" && it.path.filename() != "plain.dll");
+        }
+        const std::filesystem::path backup_root = guard.path / "backup";
+        std::filesystem::path moved_to;
+        std::uint64_t moved_bytes = 0;
+        SX_REQUIRE(lilith::MoveModTidy(plan, mods, backup_root, moved_to, moved_bytes, perr));
+        SX_REQUIRE(perr.empty() && moved_bytes == plan.total_bytes);
+        SX_REQUIRE(std::filesystem::exists(backup_root / "disabled" / "oldmod.dll"));
+        SX_REQUIRE(std::filesystem::exists(backup_root / ".lilith_extract_tmp" / "tmp.dll"));
+        SX_REQUIRE(!std::filesystem::exists(mods / ".lilith_extract_tmp"));
+        SX_REQUIRE(!std::filesystem::exists(mods / "EmptyFolder"));
+        SX_REQUIRE(std::filesystem::exists(mods / "CoolMod"));
+    }
+
     // #7 shader-preparation controls: check status, state mapping, protocol lines.
     {
         lilith::PrepareProgress cp;
