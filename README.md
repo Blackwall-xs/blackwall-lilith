@@ -37,6 +37,16 @@ ctest --test-dir build --output-on-failure
 
 To build only the library and unit tests without fetching SDL3 or Dear ImGui, pass `-DLILITH_BUILD_GUI=OFF`.
 
+## Bundled Windows FSR runtime
+
+The Windows release archive ships AMD's FidelityFX SDK v2.4.0 runtime DLLs (`amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll`) in `fsr/` beside `lilith-launcher.exe`, together with AMD's license at `fsr/amd-fidelityfx-license.md`. When the FSR runtime folder setting is empty the launcher finds this `fsr/` folder automatically, so FSR upscaling and frame generation work without a manual path.
+
+For a source build or local play folder, fetch the same signed files from AMD's official FidelityFX SDK repository (each verified against its pinned SHA-256):
+
+```powershell
+pwsh scripts/fetch-amd-fidelityfx.ps1 -Destination "<launcher-folder>/fsr"
+```
+
 ## Usage
 
 ```powershell
@@ -48,4 +58,4 @@ lilith-launcher.exe --print-plan --engine compatibility --stage warmup
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+GPL-3.0-or-later. See [LICENSE](LICENSE). The bundled AMD FidelityFX runtime files are distributed under AMD's FidelityFX license, kept with them in `fsr/amd-fidelityfx-license.md`.
