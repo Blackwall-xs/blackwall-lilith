@@ -1775,7 +1775,11 @@ int main() {
         const auto hosts = lilith::DetectModHosts(mods_tmp / "mods");
         SX_REQUIRE(hosts.asi_loader_present);
         SX_REQUIRE(hosts.asi_loader_name == "dinput8.dll");
+#if defined(_WIN32)
         SX_REQUIRE(hosts.asi_mods.size() == 1 && hosts.asi_mods[0] == "plugin.asi");
+#else
+        SX_REQUIRE(hosts.asi_mods.empty());
+#endif
         SX_REQUIRE(hosts.host_dlls.size() == 3);
 
         // Verified tool manifest + update states.
