@@ -267,4 +267,44 @@ void ClearLocationPointer();
 // Returns isolated per-engine profile directory under data_root (saves, shader cache, logs).
 std::filesystem::path EngineProfileDir(const std::filesystem::path& data_root, std::string_view engine);
 
+
+// ---------------------------------------------------------------------------
+// Settings row metadata (#4): Live / Restart badges, per-row reset defaults
+// ---------------------------------------------------------------------------
+
+struct SettingRowMeta {
+    const char* id;         // ImGui widget id used by the Settings row
+    bool restart;           // true = takes effect only after restarting the game
+    int reset_to;           // default value: index for combo/seg, int/bool value otherwise
+};
+
+// Returns row metadata for a Settings row id, or nullptr when the id has none.
+const SettingRowMeta* FindSettingRowMeta(const char* id);
+
+// True for upscaler modes whose labels read "better" but cost more GPU/VRAM
+// than Performance (Quality, Ultra Quality, Native).
+bool IsUpscalerModeHighCost(std::string_view mode);
+
+// ---------------------------------------------------------------------------
+// Hardware-matched preset (#4)
+// ---------------------------------------------------------------------------
+
+struct HardwareInfo {
+    int cpu_threads = 0;               // logical processors
+    unsigned long long ram_bytes = 0;   // physical RAM
+    unsigned long long vram_bytes = 0;  // dedicated VRAM (from doctor report when known)
+    unsigned int gpu_vendor_id = 0;     // PCI vendor id (0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel)
+    unsigned int os_build = 0;          // Windows build number
+};
+
+// Probes CPU threads, RAM and Windows build on this PC. GPU fields stay 0.
+HardwareInfo ProbeHardwareInfo();
+
+// Picks the compatibility preset id that matches the detected hardware.
+// Keeps the console baseline (series-x) and prefers the vendor upscaler.
+std::string RecommendPresetForHardware(const HardwareInfo& hw);
+
+// Applies the hardware-matched preset to cfg (console left at series-x).
+void ApplyHardwareMatchedPreset(LauncherConfig& cfg, const HardwareInfo& hw);
+
 }  // namespace lilith
