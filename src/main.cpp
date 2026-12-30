@@ -7,6 +7,7 @@
 #include "lilith_i18n.hpp"
 #include "lilith_import.hpp"
 #include "lilith_multiplayer.hpp"
+#include "lilith_preflight.hpp"
 #include "lilith_diag.hpp"
 #include "lilith_env.hpp"
 #include "lilith_runner.hpp"
@@ -1263,6 +1264,76 @@ int main(int argc, char** argv) {
             });
         }
     }
+
+    // Pre-flight system checklist state (issue #1). Probed in the background,
+    // read-only and offline; warnings never block launching.
+    struct PreflightState {
+        std::mutex mutex;
+        bool started = false;
+        bool ready = false;
+        lilith::PreflightInputs inputs;
+        std::vector<lilith::PreflightItem> items;
+    };
+    PreflightState preflight_state;
+    std::thread preflight_thread;
+    auto start_preflight_probe = [&]() {
+        if (preflight_thread.joinable()) preflight_thread.join();
+        {
+            std::lock_guard<std::mutex> lock(preflight_state.mutex);
+            preflight_state.ready = false;
+            preflight_state.started = true;
+        }
+        std::vector<std::string> def_dirs;
+        const std::filesystem::path self_dir = std::filesystem::path(argc > 0 ? argv[0] : "").parent_path();
+        if (!self_dir.empty()) def_dirs.push_back(self_dir.lexically_normal().string());
+        if (!cfg.runner_path.empty()) {
+            def_dirs.push_back(std::filesystem::path(cfg.runner_path).parent_path().lexically_normal().string());
+        }
+        if (!cfg.data_root.empty()) def_dirs.push_back(std::filesystem::path(cfg.data_root).lexically_normal().string());
+        const std::filesystem::path pf_profile_dir =
+            cfg.data_root.empty() ? std::filesystem::path() : lilith::EngineProfileDir(cfg.data_root, cfg.engine);
+        const std::filesystem::path dx_cache_dir =
+            (cfg.engine == "compatibility")
+                ? (cfg.cache_root.empty() ? (pf_profile_dir / "cache") : (std::filesystem::path(cfg.cache_root) / "compatibility"))
+                : (std::filesystem::path(cfg.cache_root) / "pipeline-book");
+        preflight_thread = std::thread([&preflight_state, &doctor_state, def_dirs, dx_cache_dir]() {
+            lilith::PreflightInputs in;
+            const lilith::HardwareInfo hw = lilith::ProbeHardwareInfo();
+            in.cpu_threads = hw.cpu_threads;
+            in.ram_bytes = hw.ram_bytes;
+            in.os_build = hw.os_build;
+            // Give the host doctor report a moment to land so GPU upload heap
+            // support and VRAM come from the measured runtime report.
+            for (int i = 0; i < 40; ++i) {
+                bool ready = false;
+                {
+                    std::lock_guard<std::mutex> lock(doctor_state.mutex);
+                    ready = doctor_state.ready;
+                    if (ready && doctor_state.report.valid) {
+                        const auto& rep = doctor_state.report;
+                        in.doctor_valid = true;
+                        in.gpu_upload_heap_supported = rep.gpu_upload_heap_supported;
+                        if (in.vram_bytes == 0) in.vram_bytes = rep.dedicated_vram_bytes;
+                        if (in.gpu_vendor_id == 0) in.gpu_vendor_id = static_cast<unsigned int>(rep.vendor_id);
+                        if (in.adapter_description.empty()) in.adapter_description = rep.adapter_description;
+                    }
+                }
+                if (ready) break;
+                if (!doctor_state.queried && i >= 2) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            lilith::ProbePreflightInputs(in, def_dirs);
+            if (!dx_cache_dir.empty()) {
+                const auto cst = lilith::MeasureDirectoryStats(dx_cache_dir, 20000);
+                in.dx_cache_bytes = cst.total_bytes;
+            }
+            std::vector<lilith::PreflightItem> items = lilith::EvaluatePreflight(in);
+            std::lock_guard<std::mutex> lock(preflight_state.mutex);
+            preflight_state.inputs = in;
+            preflight_state.items = std::move(items);
+            preflight_state.ready = true;
+        });
+    };
 
     FolderDialogState folder_dialog;
     FolderDialogState profile_dialog;
@@ -5185,6 +5256,7 @@ int main(int argc, char** argv) {
                          std::to_string(cached_shader_count) + " " + Tr("files") + " (" + FormatBytesShort(cached_shader_bytes) + ")",
                          cached_shader_count > 0 ? kColOk : kColTextMuted);
 
+                    const float health_rows_end = ImGui::GetCursorPosY();
                     ImGui::SetCursorPos(ImVec2(hw + 30.0f * s, 124.0f * s));
                     ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
                     ImGui::BeginChild("HelpBox", ImVec2(336.0f * s, 356.0f * s), ImGuiChildFlags_Borders);
@@ -5221,6 +5293,194 @@ int main(int argc, char** argv) {
                         show_clear_cache_confirm = true;
                     }
                     ImGui::EndGroup();
+                    ImGui::EndChild();
+                    ImGui::PopStyleColor();
+
+                    // Pre-flight system checklist (issue #1): compatibility mode.
+                    if (!preflight_state.started) start_preflight_probe();
+                    std::vector<lilith::PreflightItem> pf_items;
+                    bool pf_ready = false;
+                    {
+                        std::lock_guard<std::mutex> lock(preflight_state.mutex);
+                        pf_ready = preflight_state.ready;
+                        pf_items = preflight_state.items;
+                    }
+                    const float pf_top = (std::max)(health_rows_end, 124.0f * s + 356.0f * s + 14.0f * s);
+                    ImGui::SetCursorPos(ImVec2(0.0f, pf_top));
+                    const float pf_screen_y = ImGui::GetCursorScreenPos().y;
+                    const float pf_bottom = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y - 8.0f * s;
+                    const float pf_h = (std::max)(180.0f * s, pf_bottom - pf_screen_y);
+                    static bool pf_show_dismissed = false;
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
+                    ImGui::BeginChild("PreflightCard", ImVec2(cw, pf_h), ImGuiChildFlags_Borders);
+                    ImGui::SetCursorPos(ImVec2(22.0f * s, 10.0f * s));
+                    ImGui::PushFont(fonts.title);
+                    ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Pre-flight checklist"));
+                    ImGui::PopFont();
+                    ImGui::SameLine(0.0f, 16.0f * s);
+                    if (DrawGhostPillButton("pf_recheck", pf_ready ? Tr("Recheck") : Tr("Checking..."), ImVec2(132.0f * s, 30.0f * s), false, s, fonts.small)) {
+                        start_preflight_probe();
+                    }
+                    const int pf_dismissed_n = lilith::PreflightDismissedCount(cfg.preflight_dismissed);
+                    if (pf_dismissed_n > 0) {
+                        ImGui::SameLine(0.0f, 8.0f * s);
+                        char pf_dlbl[64];
+                        std::snprintf(pf_dlbl, sizeof(pf_dlbl), "%s (%d)", pf_show_dismissed ? Tr("Hide dismissed") : Tr("Show dismissed"), pf_dismissed_n);
+                        if (DrawGhostPillButton("pf_dism_toggle", pf_dlbl, ImVec2(170.0f * s, 30.0f * s), pf_show_dismissed, s, fonts.small)) {
+                            pf_show_dismissed = !pf_show_dismissed;
+                        }
+                    }
+                    int pf_warn_n = 0, pf_pass_n = 0, pf_info_n = 0;
+                    for (const auto& it : pf_items) {
+                        if (lilith::PreflightIsDismissed(cfg.preflight_dismissed, it.id)) continue;
+                        if (it.status == lilith::PreflightStatus::kWarn || it.status == lilith::PreflightStatus::kFail) ++pf_warn_n;
+                        else if (it.status == lilith::PreflightStatus::kPass) ++pf_pass_n;
+                        else ++pf_info_n;
+                    }
+                    static bool pf_show_all = false;
+                    if (pf_ready && pf_pass_n > 0) {
+                        char pf_all_lbl[64];
+                        std::snprintf(pf_all_lbl, sizeof(pf_all_lbl), "%s (%d)", pf_show_all ? Tr("Issues only") : Tr("Show all checks"), pf_pass_n);
+                        ImGui::SameLine(0.0f, 8.0f * s);
+                        if (DrawGhostPillButton("pf_all_toggle", pf_all_lbl, ImVec2(180.0f * s, 30.0f * s), pf_show_all, s, fonts.small)) {
+                            pf_show_all = !pf_show_all;
+                        }
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 2.0f * s));
+                    ImGui::PushFont(fonts.small);
+                    if (pf_ready) {
+                        char pf_sum[160];
+                        if (pf_warn_n > 0) {
+                            std::snprintf(pf_sum, sizeof(pf_sum), "%s: %d  %s: %d  %s: %d. %s",
+                                          Tr("Warnings"), pf_warn_n, Tr("Passed"), pf_pass_n, Tr("Info"), pf_info_n,
+                                          Tr("Soft warnings never block launching."));
+                            ImGui::TextColored(Rgba(kColWarn), "%s", pf_sum);
+                        } else {
+                            std::snprintf(pf_sum, sizeof(pf_sum), "%s: %d  %s: %d. %s",
+                                          Tr("Passed"), pf_pass_n, Tr("Info"), pf_info_n,
+                                          Tr("Soft warnings never block launching."));
+                            ImGui::TextColored(Rgba(kColOk), "%s", pf_sum);
+                        }
+                    } else {
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Compatibility mode checks. Soft warnings never block launching."));
+                    }
+                    ImGui::PopFont();
+                    ImGui::Dummy(ImVec2(0.0f, 2.0f * s));
+                    ImGui::Separator();
+                    const float pf_inner_w = cw - 44.0f * s;
+                    ImGui::PushFont(fonts.small);
+                    if (!pf_ready) {
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Running pre-flight probes..."));
+                    } else {
+                        int pf_shown = 0;
+                        for (const auto& it : pf_items) {
+                            const bool dismissed = lilith::PreflightIsDismissed(cfg.preflight_dismissed, it.id);
+                            if (dismissed && !pf_show_dismissed) continue;
+                            if (it.status == lilith::PreflightStatus::kPass && !pf_show_all) continue;
+                            ++pf_shown;
+                            const std::uint32_t st_col = dismissed ? kColTextMuted
+                                : (it.status == lilith::PreflightStatus::kPass ? kColOk
+                                   : (it.status == lilith::PreflightStatus::kWarn ? kColWarn
+                                      : (it.status == lilith::PreflightStatus::kFail ? kColFail : kColInfo)));
+                            ImGui::PushID(it.id.c_str());
+                            const float pf_x0 = ImGui::GetCursorPosX();
+                            const ImVec2 row0 = ImGui::GetCursorScreenPos();
+                            ImDrawList* pdl = ImGui::GetWindowDrawList();
+                            pdl->AddCircleFilled(ImVec2(row0.x + 6.0f * s, row0.y + 10.0f * s), 4.0f * s, Col(st_col));
+                            ImGui::SetCursorPosX(pf_x0 + 20.0f * s);
+                            ImGui::PushFont(fonts.body_bold);
+                            ImGui::TextColored(Rgba(dismissed ? kColTextMuted : kColWhite), "%s", Tr(it.title.c_str()));
+                            ImGui::PopFont();
+                            ImGui::SameLine(0.0f, 10.0f * s);
+                            ImGui::TextColored(Rgba(st_col), "%s", lilith::PreflightStatusName(it.status));
+                            bool pf_had_btn = false;
+                            if (!it.copy_command.empty()) {
+                                ImGui::SameLine(0.0f, 14.0f * s);
+                                pf_had_btn = true;
+                                if (DrawGhostPillButton("pf_copy", Tr("Copy command"), ImVec2(150.0f * s, 26.0f * s), false, s, fonts.small)) {
+                                    SDL_SetClipboardText(it.copy_command.c_str());
+                                    show_toast(Tr("Command copied"), kColInfo);
+                                }
+                            }
+                            if (it.action == "rebar") {
+                                ImGui::SameLine(0.0f, 10.0f * s);
+                                pf_had_btn = true;
+                                if (DrawGhostPillButton("pf_open_rebar", Tr("Open ReBAR setting"), ImVec2(176.0f * s, 26.0f * s), false, s, fonts.small)) {
+                                    active_tab = TopTab::kSettings;
+                                    settings_sub = SettingsSubTab::kAdvanced;
+                                }
+                            }
+                            if (it.dismissible) {
+                                if (dismissed) {
+                                    ImGui::SameLine(0.0f, 10.0f * s);
+                                    pf_had_btn = true;
+                                    if (DrawGhostPillButton("pf_restore", Tr("Restore"), ImVec2(96.0f * s, 26.0f * s), false, s, fonts.small)) {
+                                        // Remove this id from the dismissed list.
+                                        std::string out;
+                                        std::size_t start = 0;
+                                        const std::string& csv = cfg.preflight_dismissed;
+                                        while (start <= csv.size()) {
+                                            const std::size_t pos = csv.find(',', start);
+                                            const std::string piece = csv.substr(start, pos == std::string::npos ? std::string::npos : pos - start);
+                                            if (!piece.empty() && piece != it.id) {
+                                                if (!out.empty()) out += ",";
+                                                out += piece;
+                                            }
+                                            if (pos == std::string::npos) break;
+                                            start = pos + 1;
+                                        }
+                                        lilith::LauncherConfig cand = cfg;
+                                        cand.preflight_dismissed = out;
+                                        save_candidate(std::move(cand), "Pre-flight warning restored");
+                                    }
+                                } else if (it.status == lilith::PreflightStatus::kWarn || it.status == lilith::PreflightStatus::kFail) {
+                                    ImGui::SameLine(0.0f, 10.0f * s);
+                                    pf_had_btn = true;
+                                    if (DrawGhostPillButton("pf_dismiss", Tr("Dismiss"), ImVec2(96.0f * s, 26.0f * s), false, s, fonts.small)) {
+                                        lilith::LauncherConfig cand = cfg;
+                                        cand.preflight_dismissed = lilith::PreflightDismiss(cfg.preflight_dismissed, it.id);
+                                        save_candidate(std::move(cand), "Pre-flight warning dismissed");
+                                    }
+                                }
+                            }
+                            // Detail goes on the same line when it fits, else below.
+                            const float pf_avail = ImGui::GetContentRegionAvail().x - 8.0f * s;
+                            const float pf_one_line_need = ImGui::CalcTextSize(it.detail.c_str()).x + (pf_had_btn ? 14.0f * s : 16.0f * s);
+                            if (!pf_had_btn && pf_one_line_need <= pf_avail) {
+                                ImGui::SameLine(0.0f, 16.0f * s);
+                                ImGui::TextColored(Rgba(dismissed ? kColTextMuted : kColTextSub), "%s", it.detail.c_str());
+                            } else {
+                                std::string pf_short = it.detail;
+                                const float pf_wrap_avail = (ImGui::GetContentRegionMax().x - (pf_x0 + 20.0f * s)) - 8.0f * s;
+                                if (pf_had_btn) {
+                                    ImGui::SameLine(0.0f, 14.0f * s);
+                                    if (ImGui::CalcTextSize(it.detail.c_str()).x <= pf_avail) {
+                                        ImGui::TextColored(Rgba(dismissed ? kColTextMuted : kColTextSub), "%s", it.detail.c_str());
+                                        pf_short.clear();
+                                    } else {
+                                        while (pf_short.size() > 3 && ImGui::CalcTextSize((pf_short + "...").c_str()).x > pf_avail) pf_short.pop_back();
+                                        pf_short += "...";
+                                        ImGui::TextColored(Rgba(dismissed ? kColTextMuted : kColTextSub), "%s", pf_short.c_str());
+                                        pf_short.clear();
+                                    }
+                                }
+                                if (!pf_short.empty()) {
+                                    ImGui::SetCursorPosX(pf_x0 + 20.0f * s);
+                                    ImGui::PushTextWrapPos(pf_x0 + 20.0f * s + pf_wrap_avail);
+                                    ImGui::TextColored(Rgba(dismissed ? kColTextMuted : kColTextSub), "%s", pf_short.c_str());
+                                    ImGui::PopTextWrapPos();
+                                }
+                            }
+                            ImGui::PopID();
+                            ImGui::Dummy(ImVec2(0.0f, 3.0f * s));
+                            DrawHairlineDivider(pf_inner_w, s);
+                            ImGui::Dummy(ImVec2(0.0f, 1.0f * s));
+                        }
+                        if (pf_shown == 0) {
+                            ImGui::TextColored(Rgba(kColOk), "%s", Tr("No issues need attention."));
+                        }
+                    }
+                    ImGui::PopFont();
                     ImGui::EndChild();
                     ImGui::PopStyleColor();
                 } else {
@@ -5607,6 +5867,7 @@ int main(int argc, char** argv) {
     }
 
     if (doctor_thread.joinable()) doctor_thread.join();
+    if (preflight_thread.joinable()) preflight_thread.join();
     if (win_events_thread.joinable()) win_events_thread.join();
     if (update_thread.joinable()) update_thread.join();
     if (mp_servers_thread.joinable()) mp_servers_thread.join();

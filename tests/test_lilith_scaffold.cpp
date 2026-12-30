@@ -26,6 +26,7 @@
 #include "lilith_import.hpp"
 #include "lilith_json.hpp"
 #include "lilith_multiplayer.hpp"
+#include "lilith_preflight.hpp"
 #include "lilith_runner.hpp"
 #include "lilith_scaffold.hpp"
 #include "sx_check.h"
@@ -1585,6 +1586,109 @@ int main() {
         SX_REQUIRE(probed.ram_bytes > 0);
         SX_REQUIRE(probed.os_build > 0);
 #endif
+    }
+
+    // #1 Pre-flight system checklist: parsers, classification, dismiss list.
+    {
+        bool sys_managed = false;
+        SX_REQUIRE(lilith::ParsePagefileMaxMb("C:\\pagefile.sys 8192 32768", sys_managed) == 32768);
+        SX_REQUIRE(!sys_managed);
+        SX_REQUIRE(lilith::ParsePagefileMaxMb("C:\\pagefile.sys 0 0", sys_managed) == 0);
+        SX_REQUIRE(sys_managed);
+        SX_REQUIRE(lilith::ParsePagefileMaxMb("C:\\pagefile.sys 4096 0", sys_managed) == 4096);
+        SX_REQUIRE(!sys_managed);
+        SX_REQUIRE(lilith::ParsePagefileMaxMb("", sys_managed) == 0);
+
+        unsigned char blob[12] = {};
+        blob[0] = 0xFF;
+        blob[1] = 0xFE;
+        blob[2] = 2;
+        blob[4] = 0x80;
+        blob[5] = 0xBB;
+        blob[6] = 0;
+        blob[7] = 0;
+        SX_REQUIRE(lilith::ParseWaveSampleRateFromBlob(blob, sizeof(blob)) == 48000);
+        blob[4] = 0x44;
+        blob[5] = 0xAC;
+        SX_REQUIRE(lilith::ParseWaveSampleRateFromBlob(blob, sizeof(blob)) == 44100);
+        SX_REQUIRE(lilith::ParseWaveSampleRateFromBlob(blob, 4) == 0);
+        SX_REQUIRE(lilith::ParseWaveSampleRateFromBlob(nullptr, 12) == 0);
+
+        SX_REQUIRE(lilith::IsKnownOverlayProcess("RTSS.exe"));
+        SX_REQUIRE(lilith::IsKnownOverlayProcess("msiafterburner.exe"));
+        SX_REQUIRE(!lilith::IsKnownOverlayProcess("notepad.exe"));
+
+        const std::string cmd = lilith::DefenderExclusionCommand({"C:\\Games\\Lilith", "D:\\Runner Folder"});
+        SX_REQUIRE(cmd.find("Add-MpPreference -ExclusionPath") == 0);
+        SX_REQUIRE(cmd.find("\"C:\\Games\\Lilith\"") != std::string::npos);
+        SX_REQUIRE(cmd.find("\"D:\\Runner Folder\"") != std::string::npos);
+
+        SX_REQUIRE(lilith::PreflightDismiss("", "pagefile") == "pagefile");
+        SX_REQUIRE(lilith::PreflightDismiss("pagefile", "pagefile") == "pagefile");
+        const std::string two = lilith::PreflightDismiss("pagefile", "overlays");
+        SX_REQUIRE(two == "pagefile,overlays");
+        SX_REQUIRE(lilith::PreflightIsDismissed(two, "overlays"));
+        SX_REQUIRE(!lilith::PreflightIsDismissed(two, "audio"));
+        SX_REQUIRE(lilith::PreflightDismissedCount(two) == 2);
+        SX_REQUIRE(lilith::PreflightDismissedCount("") == 0);
+
+        lilith::PreflightInputs bad;
+        bad.doctor_valid = true;
+        bad.gpu_upload_heap_supported = false;
+        bad.os_build = 22631;
+        bad.pagefile_max_mb = 8ULL * 1024ULL;
+        bad.c_free_bytes = 10ULL * 1024ULL * 1024ULL * 1024ULL;
+        bad.audio_sample_rate = 44100;
+        bad.overlay_processes = {"RTSS.exe"};
+        bad.sm66 = true;
+        auto find_item = [](const std::vector<lilith::PreflightItem>& items, const char* id) -> const lilith::PreflightItem* {
+            for (const auto& it : items) {
+                if (it.id == id) return &it;
+            }
+            return nullptr;
+        };
+        const auto bad_items = lilith::EvaluatePreflight(bad);
+        SX_REQUIRE(find_item(bad_items, "gpu_upload") != nullptr &&
+                   find_item(bad_items, "gpu_upload")->status == lilith::PreflightStatus::kWarn);
+        SX_REQUIRE(find_item(bad_items, "gpu_upload")->action == "rebar");
+        SX_REQUIRE(find_item(bad_items, "os_build")->status == lilith::PreflightStatus::kWarn);
+        SX_REQUIRE(find_item(bad_items, "pagefile")->status == lilith::PreflightStatus::kWarn);
+        SX_REQUIRE(find_item(bad_items, "c_free")->status == lilith::PreflightStatus::kWarn);
+        SX_REQUIRE(find_item(bad_items, "audio")->status == lilith::PreflightStatus::kWarn);
+        SX_REQUIRE(find_item(bad_items, "overlays")->status == lilith::PreflightStatus::kWarn);
+        SX_REQUIRE(find_item(bad_items, "cpu_avx2")->status == lilith::PreflightStatus::kWarn);
+        SX_REQUIRE(find_item(bad_items, "d3d12_features")->status == lilith::PreflightStatus::kWarn);
+        SX_REQUIRE(find_item(bad_items, "defender")->status == lilith::PreflightStatus::kInfo);
+
+        lilith::PreflightInputs good;
+        good.doctor_valid = true;
+        good.gpu_upload_heap_supported = true;
+        good.os_build = 26100;
+        good.pagefile_max_mb = 32ULL * 1024ULL;
+        good.c_free_bytes = 64ULL * 1024ULL * 1024ULL * 1024ULL;
+        good.defender_checked = true;
+        good.defender_excluded = true;
+        good.audio_sample_rate = 48000;
+        good.avx2 = true;
+        good.sm66 = true;
+        good.enhanced_barriers = true;
+        good.mesh_shaders = true;
+        good.dxr11 = true;
+        good.gpu_vendor_id = 0x10DE;
+        good.driver_version = "32.0.15.6070";
+        const auto good_items = lilith::EvaluatePreflight(good);
+        int warnings = 0;
+        for (const auto& it : good_items) {
+            if (it.status == lilith::PreflightStatus::kWarn || it.status == lilith::PreflightStatus::kFail) ++warnings;
+        }
+        SX_REQUIRE(warnings == 0);
+        SX_REQUIRE(find_item(good_items, "shader_heap")->status == lilith::PreflightStatus::kPass);
+
+        lilith::LauncherConfig pcfg;
+        pcfg.preflight_dismissed = two;
+        const lilith::ConfigLoadResult preload = lilith::LoadConfigFromString(lilith::SerializeConfig(pcfg));
+        SX_REQUIRE(preload.ok);
+        SX_REQUIRE(preload.config.preflight_dismissed == two);
     }
 
     std::cout << "[test_lilith_scaffold] PASSED (" << banner << ")\n";
