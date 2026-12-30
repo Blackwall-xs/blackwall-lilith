@@ -76,12 +76,10 @@ ChannelRelease SelectReleaseForChannel(
     std::string_view current_version,
     UpdateChannel channel);
 
-#if defined(_WIN32)
 ChannelRelease CheckGitHubReleaseForChannel(
     std::string_view repo_slug,
     std::string_view current_version,
     UpdateChannel channel);
-#endif
 
 struct UpdateBackupInfo {
     std::string version;
@@ -131,7 +129,6 @@ bool RollbackUpdate(
     int lock_retry_delay_ms,
     std::string& error);
 
-#if defined(_WIN32)
 // HTTPS GET helper (follows redirects); returns body bytes or writes to file.
 bool HttpGetUrlBytes(
     const std::string& url,
@@ -153,6 +150,5 @@ bool DownloadAndStageRelease(
     UpdateManifest& manifest_out,
     std::filesystem::path& stage_dir_out,
     std::string& error);
-#endif
 
 }  // namespace lilith

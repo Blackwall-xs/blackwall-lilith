@@ -881,6 +881,52 @@ bool DownloadAndStageRelease(
     return true;
 }
 
+#else
+
+bool HttpGetUrlBytes(const std::string& url, std::size_t max_bytes, std::vector<std::uint8_t>& out, std::string& error) {
+    (void)url;
+    (void)max_bytes;
+    out.clear();
+    error = "Network updates are only supported on Windows.";
+    return false;
+}
+
+bool HttpDownloadUrlToFile(const std::string& url, const std::filesystem::path& dest, std::size_t max_bytes, std::string& error) {
+    (void)url;
+    (void)dest;
+    (void)max_bytes;
+    error = "Network updates are only supported on Windows.";
+    return false;
+}
+
+ChannelRelease CheckGitHubReleaseForChannel(
+    std::string_view repo_slug,
+    std::string_view current_version,
+    UpdateChannel channel) {
+    (void)repo_slug;
+    ChannelRelease res;
+    res.channel = channel;
+    res.current_version = std::string(current_version);
+    res.error = "Update check is only supported on Windows in this build.";
+    return res;
+}
+
+bool DownloadAndStageRelease(
+    const ChannelRelease& release,
+    const std::array<std::uint8_t, 32>& public_key,
+    const std::filesystem::path& stage_root,
+    UpdateManifest& manifest_out,
+    std::filesystem::path& stage_dir_out,
+    std::string& error) {
+    (void)release;
+    (void)public_key;
+    (void)stage_root;
+    manifest_out = UpdateManifest{};
+    stage_dir_out.clear();
+    error = "Update install is only supported on Windows in this build.";
+    return false;
+}
+
 #endif  // _WIN32
 
 }  // namespace lilith
