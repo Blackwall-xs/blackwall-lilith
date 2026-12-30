@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <chrono>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -9,6 +10,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -29,6 +31,7 @@
 #include "lilith_preflight.hpp"
 #include "lilith_runner.hpp"
 #include "lilith_scaffold.hpp"
+#include "lilith_update.hpp"
 #include "sx_check.h"
 
 namespace {
@@ -1702,6 +1705,191 @@ int main() {
         SX_REQUIRE(a.size() == std::string("Local\\BlackwallLilith-").size() + 16);
         SX_REQUIRE(a == a_upper);
         SX_REQUIRE(a != b);
+    }
+
+    // Issue #10: signed update manifests, channels, rollback and lock retries.
+    {
+        SX_REQUIRE(std::string(lilith::UpdateChannelName(lilith::UpdateChannel::kStable)) == "stable");
+        SX_REQUIRE(std::string(lilith::UpdateChannelName(lilith::UpdateChannel::kNightly)) == "nightly");
+        SX_REQUIRE(lilith::ParseUpdateChannelOrDefault("nightly") == lilith::UpdateChannel::kNightly);
+        SX_REQUIRE(lilith::ParseUpdateChannelOrDefault("NIGHTLY") == lilith::UpdateChannel::kNightly);
+        SX_REQUIRE(lilith::ParseUpdateChannelOrDefault("bogus") == lilith::UpdateChannel::kStable);
+
+        SX_REQUIRE(lilith::IsSafeUpdateRelativePath("lilith-launcher.exe"));
+        SX_REQUIRE(lilith::IsSafeUpdateRelativePath("plugins/sub/test.dll"));
+        SX_REQUIRE(lilith::IsSafeUpdateRelativePath("plugins\\sub\\test.dll"));
+        SX_REQUIRE(!lilith::IsSafeUpdateRelativePath(""));
+        SX_REQUIRE(!lilith::IsSafeUpdateRelativePath("../evil.exe"));
+        SX_REQUIRE(!lilith::IsSafeUpdateRelativePath("/abs/evil.exe"));
+        SX_REQUIRE(!lilith::IsSafeUpdateRelativePath("C:/evil.exe"));
+        SX_REQUIRE(!lilith::IsSafeUpdateRelativePath("a/../b"));
+
+        const std::string good_manifest = R"({
+            "schema": "lilith.update.v1",
+            "channel": "stable",
+            "version": "0.0.3",
+            "published": "2026-12-31T00:00:00Z",
+            "notes_url": "https://github.com/Blackwall-xs/blackwall-lilith/releases/tag/v0.0.3",
+            "signature": "bbbf13674729e85ba9f01c86049a7eaf0db5d5d63fd47ded68afd1209e787eb38bed8d79c0d01111fc4128327a9d4f6144f84b0a15587d0bd08e55a7a0e57e0e",
+            "files": [{
+                "path": "lilith-launcher.exe",
+                "url": "https://github.com/Blackwall-xs/blackwall-lilith/releases/download/v0.0.3/lilith-launcher.exe",
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "size": 1234
+            }]
+        })";
+        lilith::UpdateManifest man;
+        std::string err;
+        SX_REQUIRE(lilith::ParseUpdateManifest(good_manifest, man, err));
+        SX_REQUIRE(man.valid && man.version == "0.0.3" && man.channel == lilith::UpdateChannel::kStable);
+        SX_REQUIRE(man.files.size() == 1 && man.files[0].size == 1234);
+        const std::string expected_payload =
+            "lilith.update.v1\nchannel:stable\nversion:0.0.3\n"
+            "published:2026-12-31T00:00:00Z\n"
+            "notes_url:https://github.com/Blackwall-xs/blackwall-lilith/releases/tag/v0.0.3\n"
+            "file:lilith-launcher.exe|1234|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|https://github.com/Blackwall-xs/blackwall-lilith/releases/download/v0.0.3/lilith-launcher.exe\n";
+        SX_REQUIRE(lilith::CanonicalUpdatePayload(man) == expected_payload);
+        std::array<std::uint8_t, 32> test_pub{};
+        SX_REQUIRE(lilith::ParseEd25519PublicKeyHex(
+            "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664", test_pub));
+        SX_REQUIRE(lilith::VerifyUpdateManifestSignature(man, test_pub, err));
+        lilith::UpdateManifest tampered = man;
+        tampered.version = "0.0.4";
+        SX_REQUIRE(!lilith::VerifyUpdateManifestSignature(tampered, test_pub, err));
+        tampered = man;
+        tampered.signature_hex.clear();
+        SX_REQUIRE(!lilith::VerifyUpdateManifestSignature(tampered, test_pub, err));
+        tampered = man;
+        tampered.signature_hex[0] = tampered.signature_hex[0] == 'a' ? 'b' : 'a';
+        SX_REQUIRE(!lilith::VerifyUpdateManifestSignature(tampered, test_pub, err));
+
+        lilith::UpdateManifest bad;
+        SX_REQUIRE(!lilith::ParseUpdateManifest(R"({"schema":"other","version":"1","files":[]})", bad, err));
+        SX_REQUIRE(!lilith::ParseUpdateManifest(
+            R"({"schema":"lilith.update.v1","version":"1","files":[{"path":"../x.dll","url":"https://e.invalid/x","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]})",
+            bad, err));
+        SX_REQUIRE(!lilith::ParseUpdateManifest(
+            R"({"schema":"lilith.update.v1","version":"1","files":[{"path":"x.dll","url":"http://e.invalid/x","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]})",
+            bad, err));
+
+        const std::string releases_json = R"([
+            {"tag_name":"v0.0.6-nightly.2","prerelease":true,"draft":false,"html_url":"https://example.invalid/nightly",
+             "assets":[{"name":"update-manifest.json","browser_download_url":"https://example.invalid/n-man.json"},
+                       {"name":"update-manifest.sig","browser_download_url":"https://example.invalid/n-man.sig"}]},
+            {"tag_name":"v0.0.5","prerelease":false,"draft":false,"html_url":"https://example.invalid/stable",
+             "assets":[{"name":"update-manifest.json","browser_download_url":"https://example.invalid/s-man.json"},
+                       {"name":"update-manifest.sig","browser_download_url":"https://example.invalid/s-man.sig"}]},
+            {"tag_name":"v0.0.9-draft","prerelease":false,"draft":true,"html_url":"https://example.invalid/draft","assets":[]}
+        ])";
+        auto stable_rel = lilith::SelectReleaseForChannel(releases_json, "0.0.4", lilith::UpdateChannel::kStable);
+        SX_REQUIRE(stable_rel.ok && stable_rel.update_available);
+        SX_REQUIRE(stable_rel.latest_version == "v0.0.5");
+        SX_REQUIRE(stable_rel.manifest_asset_url == "https://example.invalid/s-man.json");
+        SX_REQUIRE(stable_rel.signature_asset_url == "https://example.invalid/s-man.sig");
+        auto nightly_rel = lilith::SelectReleaseForChannel(releases_json, "0.0.4", lilith::UpdateChannel::kNightly);
+        SX_REQUIRE(nightly_rel.ok && nightly_rel.update_available);
+        SX_REQUIRE(nightly_rel.latest_version == "v0.0.6-nightly.2");
+        auto uptodate = lilith::SelectReleaseForChannel(releases_json, "0.0.5", lilith::UpdateChannel::kStable);
+        SX_REQUIRE(uptodate.ok && !uptodate.update_available);
+        auto bad_rel = lilith::SelectReleaseForChannel("not json", "0.0.1", lilith::UpdateChannel::kStable);
+        SX_REQUIRE(!bad_rel.ok);
+
+        // Staged update apply + rollback.
+        TempDirGuard upd("lilith_update");
+        const std::filesystem::path stage = upd.path / "stage";
+        const std::filesystem::path install = upd.path / "install";
+        const std::filesystem::path backups = upd.path / "backups";
+        std::filesystem::create_directories(stage / "plugins");
+        std::filesystem::create_directories(install);
+        const std::string old_exe = "old-launcher-binary";
+        const std::string new_exe = "new-launcher-binary";
+        const std::string new_dll = "new-plugin-binary";
+        {
+            std::ofstream(install / "lilith-launcher.exe", std::ios::binary) << old_exe;
+            std::ofstream(stage / "lilith-launcher.exe", std::ios::binary) << new_exe;
+            std::ofstream(stage / "plugins" / "new.dll", std::ios::binary) << new_dll;
+        }
+        lilith::UpdateManifest apply_man;
+        apply_man.valid = true;
+        apply_man.schema = "lilith.update.v1";
+        apply_man.version = "0.0.3";
+        apply_man.published = "2026-12-31T00:00:00Z";
+        lilith::UpdateFileEntry fe;
+        fe.path = "lilith-launcher.exe";
+        fe.url = "https://example.invalid/launcher.exe";
+        fe.size = new_exe.size();
+        fe.sha256 = lilith::ComputeSha256Hex(reinterpret_cast<const std::uint8_t*>(new_exe.data()), new_exe.size());
+        apply_man.files.push_back(fe);
+        lilith::UpdateFileEntry fe2;
+        fe2.path = "plugins/new.dll";
+        fe2.url = "https://example.invalid/new.dll";
+        fe2.size = new_dll.size();
+        fe2.sha256 = lilith::ComputeSha256Hex(reinterpret_cast<const std::uint8_t*>(new_dll.data()), new_dll.size());
+        apply_man.files.push_back(fe2);
+        SX_REQUIRE(lilith::VerifyUpdateFilesInStage(apply_man, stage, err));
+        lilith::UpdateApplyResult ar;
+        SX_REQUIRE(lilith::ApplyUpdateFromStage(apply_man, "0.0.2", stage, install, backups, 1, 5, ar));
+        SX_REQUIRE(ar.ok && !ar.rolled_back && ar.attempts_used >= 1);
+        auto read_file = [](const std::filesystem::path& p) {
+            std::ifstream in(p, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        SX_REQUIRE(read_file(install / "lilith-launcher.exe") == new_exe);
+        SX_REQUIRE(read_file(install / "plugins" / "new.dll") == new_dll);
+        SX_REQUIRE(read_file(ar.backup_dir / "files" / "lilith-launcher.exe") == old_exe);
+        SX_REQUIRE(std::filesystem::is_regular_file(ar.backup_dir / "backup.json"));
+        SX_REQUIRE(lilith::LatestUpdateBackup(backups) == ar.backup_dir);
+        SX_REQUIRE(lilith::RollbackUpdate(ar.backup_dir, install, 1, 5, err));
+        SX_REQUIRE(read_file(install / "lilith-launcher.exe") == old_exe);
+        SX_REQUIRE(!std::filesystem::exists(install / "plugins" / "new.dll"));
+        SX_REQUIRE(!lilith::RollbackUpdate(upd.path / "missing", install, 1, 5, err));
+
+        bool has_uchan = false;
+        for (const auto& f : lilith::GetConfigSchemaTable()) {
+            if (std::string(f.key) == "update_channel") has_uchan = true;
+        }
+        SX_REQUIRE(has_uchan);
+        lilith::LauncherConfig ucfg;
+        ucfg.update_channel = "nightly";
+        SX_REQUIRE(lilith::SerializeConfig(ucfg).find("\"update_channel\": \"nightly\"") != std::string::npos);
+
+        // Tampered staged file fails verification.
+        {
+            std::ofstream(stage / "lilith-launcher.exe", std::ios::binary) << "tampered";
+        }
+        SX_REQUIRE(!lilith::VerifyUpdateFilesInStage(apply_man, stage, err));
+
+#if defined(_WIN32)
+        // Locked target: retries, fails cleanly, leaves old file intact and rolls back.
+        {
+            std::ofstream(stage / "lilith-launcher.exe", std::ios::binary) << new_exe;
+            const std::filesystem::path target = install / "lilith-launcher.exe";
+            HANDLE h = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            SX_REQUIRE(h != INVALID_HANDLE_VALUE);
+            lilith::UpdateApplyResult locked_res;
+            const bool ok = lilith::ApplyUpdateFromStage(apply_man, "0.0.2", stage, install, backups, 1, 10, locked_res);
+            SX_REQUIRE(!ok);
+            SX_REQUIRE(locked_res.rolled_back);
+            SX_REQUIRE(locked_res.lock_reason.find("file locked") != std::string::npos);
+            SX_REQUIRE(locked_res.error.find("restored previous version") != std::string::npos);
+            CloseHandle(h);
+            SX_REQUIRE(read_file(target) == old_exe);
+
+            // Retry succeeds once the handle is released before attempts run out.
+            h = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            SX_REQUIRE(h != INVALID_HANDLE_VALUE);
+            std::thread release_thread([h]() {
+                std::this_thread::sleep_for(std::chrono::milliseconds(60));
+                CloseHandle(h);
+            });
+            lilith::UpdateApplyResult retry_res;
+            const bool ok2 = lilith::ApplyUpdateFromStage(apply_man, "0.0.2", stage, install, backups, 12, 25, retry_res);
+            release_thread.join();
+            SX_REQUIRE(ok2);
+            SX_REQUIRE(retry_res.attempts_used >= 2);
+            SX_REQUIRE(read_file(target) == new_exe);
+        }
+#endif
     }
 
     return 0;
