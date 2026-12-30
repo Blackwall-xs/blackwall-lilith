@@ -8,6 +8,7 @@
 #include "lilith_import.hpp"
 #include "lilith_multiplayer.hpp"
 #include "lilith_preflight.hpp"
+#include "lilith_mods.hpp"
 #include "lilith_diag.hpp"
 #include "lilith_env.hpp"
 #include "lilith_runner.hpp"
@@ -1339,6 +1340,7 @@ int main(int argc, char** argv) {
     FolderDialogState profile_dialog;
     FolderDialogState import_dialog;
     FolderDialogState mods_dialog;
+    FolderDialogState mod_install_dialog;
     FolderDialogState fsr_dialog;
     FolderDialogState xess_dialog;
     FolderDialogState dlss_dialog;
@@ -2570,6 +2572,43 @@ int main(int argc, char** argv) {
         ImGui::PopFont();
 
         auto Tr = [](const char* s_key) -> const char* { return lilith::i18n::Tr(s_key); };
+        // Poll mod install file picker.
+        {
+            std::lock_guard<std::mutex> lock(mod_install_dialog.mutex);
+            if (mod_install_dialog.has_result) {
+                mod_install_dialog.has_result = false;
+                if (!mod_install_dialog.error.empty()) {
+                    log_buffer.Push(lilith::LogSignal::kWarn, "mods", mod_install_dialog.error);
+                    mods_status_text = mod_install_dialog.error;
+                    mods_status_col = kColFail;
+                } else if (!mod_install_dialog.selected_path.empty()) {
+                    const std::filesystem::path mods_dir_now =
+                        (cfg.engine == "compatibility" && !cfg.compat_mods_dir.empty())
+                            ? std::filesystem::path(cfg.compat_mods_dir)
+                            : (profile_dir / "mods");
+                    const lilith::ModInstallOutcome inst =
+                        lilith::InstallModFile(mod_install_dialog.selected_path, mods_dir_now);
+                    if (inst.ok) {
+                        std::string msg = std::string(Tr("Installed")) + ": ";
+                        for (std::size_t i = 0; i < inst.installed.size(); ++i) {
+                            if (i > 0) msg += ", ";
+                            msg += inst.installed[i];
+                        }
+                        if (!inst.skipped.empty()) msg += " (" + std::to_string(inst.skipped.size()) + " " + Tr("skipped") + ")";
+                        mods_status_text = msg;
+                        mods_status_col = kColOk;
+                        log_buffer.Push(lilith::LogSignal::kPass, "mods", msg);
+                        show_toast(Tr("Mod installed"), kColOk);
+                    } else {
+                        mods_status_text = inst.error;
+                        mods_status_col = kColFail;
+                        log_buffer.Push(lilith::LogSignal::kFail, "mods", inst.error);
+                        show_toast(Tr("Mod install failed"), kColFail);
+                    }
+                }
+            }
+        }
+
         auto tr_preset_label = [&](const std::string& p) -> const char* {
             if (p == "max-fps") return Tr("Max FPS");
             if (p == "performance") return Tr("Performance");
@@ -4683,7 +4722,35 @@ int main(int argc, char** argv) {
                 if (DrawGhostPillButton("md_opn", Tr("Open Mods Folder"), ImVec2(198.0f * s, 38.0f * s), false, s, fonts.small)) {
                     OpenDirectoryInExplorer(active_mods_dir);
                 }
-                ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+                ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                if (DrawGhostPillButton("md_inst", Tr("+ Install Mod (.dll / .asi / .zip)"), ImVec2(300.0f * s, 36.0f * s), true, s, fonts.small)) {
+                    static const SDL_DialogFileFilter mod_filters[] = {
+                        {"Mod files", "dll;asi;zip"},
+                        {"All files", "*"},
+                    };
+                    std::error_code mec;
+                    std::filesystem::create_directories(active_mods_dir, mec);
+                    SDL_ShowOpenFileDialog(OnFolderDialogResult, &mod_install_dialog, window, mod_filters, 2,
+                                           active_mods_dir.string().c_str(), false);
+                }
+                ImGui::SameLine(0.0f, 12.0f * s);
+                {
+                    const lilith::ModHostStatus hs = lilith::DetectModHosts(active_mods_dir);
+                    ImGui::PushFont(fonts.small);
+                    if (hs.asi_loader_present) {
+                        ImGui::TextColored(Rgba(kColOk), "%s: %s  |  %s: %d", Tr("Plugin host"), hs.asi_loader_name.c_str(),
+                                           Tr(".asi mods"), static_cast<int>(hs.asi_mods.size()));
+                    } else if (!hs.host_dlls.empty() || !hs.asi_mods.empty()) {
+                        ImGui::TextColored(Rgba(kColWarn), "%s: %s  |  %s: %d",
+                                           Tr("No ASI loader detected"),
+                                           hs.host_dlls.empty() ? "-" : hs.host_dlls.front().c_str(),
+                                           Tr(".asi mods"), static_cast<int>(hs.asi_mods.size()));
+                    } else {
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("No plugin host or .asi mods in this folder yet."));
+                    }
+                    ImGui::PopFont();
+                }
+                ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
                 bool all_off = lilith::AreAllModsDisabledByMarker(active_mods_dir);
                 ImGui::PushFont(fonts.body);
                 const float aoff_y = ImGui::GetCursorPosY();
@@ -4708,10 +4775,81 @@ int main(int argc, char** argv) {
                     ImGui::TextColored(Rgba(mods_status_col), "%s", mods_status_text.c_str());
                     ImGui::PopFont();
                 }
-                ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+                ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
+                {
+                    ImGui::PushFont(fonts.small);
+                    const float off_y = ImGui::GetCursorPosY();
+                    ImGui::SetCursorPosY(off_y + 3.0f * s);
+                    ImGui::TextColored(Rgba(cfg.offline_mode ? kColWarn : kColTextMuted), "%s", Tr("Offline mode"));
+                    ImGui::PopFont();
+                    ImGui::SameLine(0.0f, 10.0f * s);
+                    bool offline = cfg.offline_mode;
+                    ImGui::SetCursorPosY(off_y);
+                    if (DrawCapsuleToggle("md_offline", &offline, s)) {
+                        lilith::LauncherConfig cand = cfg;
+                        cand.offline_mode = offline;
+                        save_candidate(std::move(cand), offline ? "Offline mode on" : "Offline mode off");
+                    }
+                    ImGui::SameLine(0.0f, 16.0f * s);
+                    const std::filesystem::path manifest_path = active_mods_dir / "tools.json";
+                    std::error_code tec;
+                    if (!std::filesystem::exists(manifest_path, tec)) {
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Verified tool updates: add mods/tools.json with https url and sha256."));
+                        ImGui::PopFont();
+                    } else {
+                        std::string merr;
+                        const auto tools = lilith::LoadToolManifest(manifest_path, merr);
+                        ImGui::PushFont(fonts.small);
+                        if (!merr.empty()) {
+                            ImGui::TextColored(Rgba(kColFail), "%s: %s", Tr("Tool manifest error"), merr.c_str());
+                        } else if (tools.empty()) {
+                            ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Tool manifest has no valid entries."));
+                        } else {
+                            ImGui::TextColored(Rgba(kColTextSub), "%s (%d)", Tr("Verified tool updates"), static_cast<int>(tools.size()));
+                        }
+                        ImGui::PopFont();
+                    }
+                }
+                ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x09090DFFU, 0.94f));
-                ImGui::BeginChild("ModsList", ImVec2(cw, ch - 236.0f * s), ImGuiChildFlags_Borders);
+                ImGui::BeginChild("ModsList", ImVec2(cw, ch - 340.0f * s), ImGuiChildFlags_Borders);
                 ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+                {
+                    const std::filesystem::path tmanifest = active_mods_dir / "tools.json";
+                    std::error_code tmec;
+                    if (std::filesystem::exists(tmanifest, tmec)) {
+                        std::string tmerr;
+                        const auto tools = lilith::LoadToolManifest(tmanifest, tmerr);
+                        for (const auto& tool : tools) {
+                            const std::filesystem::path target = active_mods_dir / (tool.id + ".dll");
+                            const lilith::ToolUpdateResult tr = lilith::CheckToolUpdate(tool, target, cfg.offline_mode);
+                            ImGui::PushID(tool.id.c_str());
+                            ImGui::SetCursorPosX(18.0f * s);
+                            ImGui::PushFont(fonts.small);
+                            const std::uint32_t tcol = tr.state == lilith::ToolUpdateState::kUpToDate ? kColOk
+                                : (tr.state == lilith::ToolUpdateState::kUpdateAvailable ? kColWarn : kColTextMuted);
+                            ImGui::TextColored(Rgba(tcol), "%s  %s", tool.name.c_str(), tr.detail.c_str());
+                            ImGui::PopFont();
+                            if (tr.state == lilith::ToolUpdateState::kUpdateAvailable) {
+                                ImGui::SameLine(0.0f, 12.0f * s);
+                                if (ImGui::SmallButton(Tr("Download and verify"))) {
+                                    std::string derr;
+                                    if (lilith::DownloadVerifiedToolUpdate(tool, target, derr)) {
+                                        mods_status_text = std::string(Tr("Verified update installed")) + ": " + tool.name;
+                                        mods_status_col = kColOk;
+                                        show_toast(Tr("Verified update installed"), kColOk);
+                                    } else {
+                                        mods_status_text = derr;
+                                        mods_status_col = kColFail;
+                                        show_toast(Tr("Update failed"), kColFail);
+                                    }
+                                }
+                            }
+                            ImGui::PopID();
+                        }
+                    }
+                }
                 const auto mods = lilith::ListCompatMods(active_mods_dir);
                 if (mods.empty()) {
                     ImGui::SetCursorPos(ImVec2(22.0f * s, 22.0f * s));

@@ -27,6 +27,7 @@
 #include "lilith_json.hpp"
 #include "lilith_multiplayer.hpp"
 #include "lilith_preflight.hpp"
+#include "lilith_mods.hpp"
 #include "lilith_runner.hpp"
 #include "lilith_scaffold.hpp"
 #include "sx_check.h"
@@ -1689,6 +1690,118 @@ int main() {
         const lilith::ConfigLoadResult preload = lilith::LoadConfigFromString(lilith::SerializeConfig(pcfg));
         SX_REQUIRE(preload.ok);
         SX_REQUIRE(preload.config.preflight_dismissed == two);
+    }
+
+    // #2 Mods installer policy, host detection, verified tool updates.
+    {
+        SX_REQUIRE(lilith::IsSafeArchiveEntryPath("sub/mod.dll"));
+        SX_REQUIRE(lilith::IsSafeArchiveEntryPath("mod.asi"));
+        SX_REQUIRE(!lilith::IsSafeArchiveEntryPath("../evil.dll"));
+        SX_REQUIRE(!lilith::IsSafeArchiveEntryPath("a/../../evil.dll"));
+        SX_REQUIRE(!lilith::IsSafeArchiveEntryPath("/abs/mod.dll"));
+        SX_REQUIRE(!lilith::IsSafeArchiveEntryPath("C:\\abs\\mod.dll"));
+        SX_REQUIRE(!lilith::IsSafeArchiveEntryPath("a\\..\\b.dll"));
+        SX_REQUIRE(lilith::IsAllowedModFileExtension("mod.dll"));
+        SX_REQUIRE(lilith::IsAllowedModFileExtension("PACK/readme.txt"));
+        SX_REQUIRE(!lilith::IsAllowedModFileExtension("setup.exe"));
+        SX_REQUIRE(lilith::IsRejectedModEntryName("run.bat"));
+        SX_REQUIRE(lilith::IsRejectedModEntryName("hook.ps1"));
+        SX_REQUIRE(lilith::IsRejectedModEntryName("inner.zip"));
+        SX_REQUIRE(!lilith::IsRejectedModEntryName("mod.dll"));
+
+        const auto plan_ok = lilith::PlanModArchive({"mod.dll", "readme.txt", "run.bat", "sub/data.ini"});
+        SX_REQUIRE(plan_ok.error.empty());
+        SX_REQUIRE(plan_ok.unpack.size() == 3);
+        SX_REQUIRE(plan_ok.skipped.size() == 1 && plan_ok.skipped[0] == "run.bat");
+        const auto plan_trav = lilith::PlanModArchive({"mod.dll", "../evil.dll"});
+        SX_REQUIRE(!plan_trav.error.empty());
+        SX_REQUIRE(plan_trav.unpack.empty());
+        const auto plan_nested = lilith::PlanModArchive({"mod.dll", "pack/inner.zip"});
+        SX_REQUIRE(!plan_nested.error.empty());
+        const auto plan_nobin = lilith::PlanModArchive({"readme.txt", "notes.ini"});
+        SX_REQUIRE(!plan_nobin.error.empty());
+
+        const std::filesystem::path mods_tmp = std::filesystem::temp_directory_path() / "lilith-test-mods-2";
+        std::error_code mec;
+        std::filesystem::remove_all(mods_tmp, mec);
+        std::filesystem::create_directories(mods_tmp / "sub", mec);
+        {
+            std::ofstream ofs(mods_tmp / "sample.bin", std::ios::binary);
+            ofs << "abc";
+        }
+        bool hash_ok = false;
+        SX_REQUIRE(lilith::ComputeFileSha256Hex(mods_tmp / "sample.bin", hash_ok) ==
+                   "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        SX_REQUIRE(hash_ok);
+
+        // Install a single .dll by copy.
+        const auto dll_out = lilith::InstallModFile(mods_tmp / "sample.bin", mods_tmp / "mods");
+        SX_REQUIRE(!dll_out.ok);  // .bin is refused
+        std::filesystem::copy_file(mods_tmp / "sample.bin", std::filesystem::temp_directory_path() / "lilith-src-mod.dll",
+                                   std::filesystem::copy_options::overwrite_existing, mec);
+        const auto dll_ok = lilith::InstallModFile(std::filesystem::temp_directory_path() / "lilith-src-mod.dll", mods_tmp / "mods");
+        SX_REQUIRE(dll_ok.ok);
+        SX_REQUIRE(std::filesystem::exists(mods_tmp / "mods" / "lilith-src-mod.dll"));
+
+        // Zip listing and archive install.
+        const std::filesystem::path zpath = mods_tmp / "pack.zip";
+        std::string zerr;
+        const std::vector<lilith::ZipEntry> zentries = {
+            {"plugin.asi", "asi-bytes"},
+            {"readme.txt", "hello"},
+            {"run.bat", "echo nope"},
+        };
+        SX_REQUIRE(lilith::WriteUncompressedZip(zpath, zentries, zerr));
+        const auto zn = lilith::ListZipEntryNames(zpath, zerr);
+        SX_REQUIRE(zerr.empty());
+        SX_REQUIRE(zn.size() == 3);
+        const auto zplan = lilith::PlanModArchive(zn);
+        SX_REQUIRE(zplan.error.empty());
+        SX_REQUIRE(zplan.unpack.size() == 2);
+        const auto zinstall = lilith::InstallModFile(zpath, mods_tmp / "mods");
+#if defined(_WIN32)
+        SX_REQUIRE(zinstall.ok);
+        SX_REQUIRE(std::filesystem::exists(mods_tmp / "mods" / "plugin.asi"));
+        SX_REQUIRE(std::filesystem::exists(mods_tmp / "mods" / "readme.txt"));
+        SX_REQUIRE(!std::filesystem::exists(mods_tmp / "mods" / "run.bat"));
+#endif
+
+        // Host detection.
+        {
+            std::ofstream(mods_tmp / "mods" / "dinput8.dll") << "loader";
+            std::ofstream(mods_tmp / "mods" / "other.dll") << "x";
+            std::ofstream(mods_tmp / "mods" / "off.asi.disabled") << "x";
+        }
+        const auto hosts = lilith::DetectModHosts(mods_tmp / "mods");
+        SX_REQUIRE(hosts.asi_loader_present);
+        SX_REQUIRE(hosts.asi_loader_name == "dinput8.dll");
+        SX_REQUIRE(hosts.asi_mods.size() == 1 && hosts.asi_mods[0] == "plugin.asi");
+        SX_REQUIRE(hosts.host_dlls.size() == 3);
+
+        // Verified tool manifest + update states.
+        const std::string abc_hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        {
+            std::ofstream mf(mods_tmp / "tools.json");
+            mf << "{\"tools\":[{\"id\":\"sample\",\"name\":\"Sample Tool\",\"url\":\"https://example.invalid/tool.dll\",\"sha256\":\""
+               << abc_hash << "\"},{\"id\":\"bad\",\"url\":\"http://plain.invalid/x.dll\",\"sha256\":\"abc\"}]}";
+        }
+        std::string merr;
+        const auto entries = lilith::LoadToolManifest(mods_tmp / "tools.json", merr);
+        SX_REQUIRE(merr.empty());
+        SX_REQUIRE(entries.size() == 1);
+        SX_REQUIRE(entries[0].id == "sample");
+        const auto up_to_date = lilith::CheckToolUpdate(entries[0], mods_tmp / "sample.bin", false);
+        SX_REQUIRE(up_to_date.state == lilith::ToolUpdateState::kUpToDate);
+        const auto due = lilith::CheckToolUpdate(entries[0], mods_tmp / "missing.bin", false);
+        SX_REQUIRE(due.state == lilith::ToolUpdateState::kUpdateAvailable);
+        const auto offline = lilith::CheckToolUpdate(entries[0], mods_tmp / "missing.bin", true);
+        SX_REQUIRE(offline.state == lilith::ToolUpdateState::kOffline);
+        lilith::ToolManifestEntry bad_entry = entries[0];
+        bad_entry.url = "http://insecure.invalid/x.dll";
+        const auto bad = lilith::CheckToolUpdate(bad_entry, mods_tmp / "sample.bin", false);
+        SX_REQUIRE(bad.state == lilith::ToolUpdateState::kInvalidManifest);
+
+        std::filesystem::remove_all(mods_tmp, mec);
     }
 
     std::cout << "[test_lilith_scaffold] PASSED (" << banner << ")\n";
