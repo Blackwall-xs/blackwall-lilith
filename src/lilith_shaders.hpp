@@ -32,6 +32,10 @@ struct PrepareProgress {
     std::uint64_t wall_ms = 0;
     std::uint64_t shader_worker_ms = 0;
     std::uint64_t pipeline_worker_ms = 0;
+    bool saw_check = false;
+    std::uint64_t ready_count = 0;
+    std::uint64_t waiting_count = 0;
+    std::uint64_t ahead_count = 0;
     std::string cache_dir;
 
     // Feeds one captured stdout line. Returns true when the line was recognized.
@@ -39,6 +43,19 @@ struct PrepareProgress {
     void Reset();
     double Fraction() const;
 };
+
+// Shader preparation state derived from the helper check output.
+enum class ShaderPrepState {
+    kUnknown,
+    kWaiting,
+    kReady,
+};
+
+ShaderPrepState DeriveShaderPrepState(const PrepareProgress& progress);
+
+// Stdin line protocol sent to the running warm-up helper.
+std::string FormatShaderThreadsCommand(int worker_cap);
+std::string FormatShaderQuietCommand(bool quiet);
 
 struct DirUsage {
     std::uint64_t files = 0;

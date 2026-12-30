@@ -168,7 +168,8 @@ public:
         const std::filesystem::path& logs_dir,
         BoundedLogBuffer& log_buffer,
         bool dry_run_warmup,
-        std::string& error_out);
+        std::string& error_out,
+        bool stdin_pipe = false);
 
     bool IsRunning() const;
     // Suspends/resumes every thread of the running child (Windows only).
@@ -178,6 +179,9 @@ public:
     bool IsPaused() const;
     // Progress parsed from the warm-up (prepare-shaders) output so far.
     PrepareProgress PrepareProgressCopy() const;
+    // Line protocol on the child's stdin (warm-up helper controls).
+    bool SendStdinLine(std::string_view line);
+    void CloseStdin();
     void RequestStop(std::uint32_t grace_ms = 2000);
     bool WaitForExit(RunResult& out);
     bool PollResult(RunResult& out);
@@ -199,6 +203,7 @@ private:
     void* job_handle_ = nullptr;
     void* process_handle_ = nullptr;
     std::uint32_t process_id_ = 0;
+    void* stdin_write_ = nullptr;
     std::vector<void*> paused_threads_;
 #else
     int child_pid_ = -1;

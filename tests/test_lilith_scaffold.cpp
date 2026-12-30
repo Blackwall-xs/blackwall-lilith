@@ -2198,6 +2198,37 @@ int main() {
         SX_REQUIRE(a != b);
     }
 
+    // #7 shader-preparation controls: check status, state mapping, protocol lines.
+    {
+        lilith::PrepareProgress cp;
+        SX_REQUIRE(lilith::DeriveShaderPrepState(cp) == lilith::ShaderPrepState::kUnknown);
+        SX_REQUIRE(cp.FeedLine("check        ready=12 waiting=3 ahead=1"));
+        SX_REQUIRE(cp.saw_check && cp.ready_count == 12 && cp.waiting_count == 3 && cp.ahead_count == 1);
+        SX_REQUIRE(lilith::DeriveShaderPrepState(cp) == lilith::ShaderPrepState::kWaiting);
+        SX_REQUIRE(cp.FeedLine("check   ready=15   waiting=0   ahead=2"));
+        SX_REQUIRE(cp.ready_count == 15 && cp.waiting_count == 0 && cp.ahead_count == 2);
+        SX_REQUIRE(lilith::DeriveShaderPrepState(cp) == lilith::ShaderPrepState::kReady);
+        SX_REQUIRE(cp.FeedLine("control      threads cap=8"));
+        SX_REQUIRE(cp.FeedLine("control      quiet on"));
+        lilith::PrepareProgress bad;
+        SX_REQUIRE(!bad.FeedLine("check        ready=3 waiting=x ahead=1"));
+        SX_REQUIRE(!bad.saw_check && lilith::DeriveShaderPrepState(bad) == lilith::ShaderPrepState::kUnknown);
+        lilith::PrepareProgress scanning;
+        SX_REQUIRE(scanning.FeedLine("containers   scanning for shaders"));
+        SX_REQUIRE(lilith::DeriveShaderPrepState(scanning) == lilith::ShaderPrepState::kWaiting);
+        SX_REQUIRE(lilith::FormatShaderThreadsCommand(6) == "threads 6");
+        SX_REQUIRE(lilith::FormatShaderThreadsCommand(0) == "threads 0");
+        SX_REQUIRE(lilith::FormatShaderThreadsCommand(-4) == "threads 0");
+        SX_REQUIRE(lilith::FormatShaderQuietCommand(true) == "quiet on");
+        SX_REQUIRE(lilith::FormatShaderQuietCommand(false) == "quiet off");
+        bool has_cap = false, has_quiet = false;
+        for (const auto& f : lilith::GetConfigSchemaTable()) {
+            if (std::strcmp(f.key, "shader_thread_cap") == 0) has_cap = true;
+            if (std::strcmp(f.key, "shader_quiet_background") == 0) has_quiet = true;
+        }
+        SX_REQUIRE(has_cap && has_quiet);
+    }
+
     // Issue #10: signed update manifests, channels, rollback and lock retries.
     {
         SX_REQUIRE(std::string(lilith::UpdateChannelName(lilith::UpdateChannel::kStable)) == "stable");
