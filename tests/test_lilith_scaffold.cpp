@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <chrono>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -9,6 +10,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -29,8 +31,11 @@
 #include "lilith_preflight.hpp"
 #include "lilith_mods.hpp"
 #include "lilith_shaders.hpp"
+#include "lilith_benchmark.hpp"
+#include "lilith_selftest.hpp"
 #include "lilith_runner.hpp"
 #include "lilith_scaffold.hpp"
+#include "lilith_update.hpp"
 #include "sx_check.h"
 
 namespace {
@@ -1934,6 +1939,252 @@ int main() {
         std::filesystem::remove_all(sh_tmp, sec);
     }
 
+    // #5 Benchmark command, report parsing, progress, frames, history.
+    {
+        lilith::BenchProgress bp;
+        SX_REQUIRE(!bp.FeedLine("random"));
+        SX_REQUIRE(bp.FeedLine("[2/4] my preset round 2: warmup 5s, measure 30s, frame limit off"));
+        SX_REQUIRE(bp.saw_line && bp.done == 2 && bp.total == 4);
+        SX_REQUIRE(bp.label == "my preset" && bp.round == 2);
+        SX_REQUIRE(!bp.FeedLine("[x/4] bad"));
+        SX_REQUIRE(bp.done == 2);
+
+        lilith::LauncherConfig bcfg;
+        bcfg.runner_path = "C:\\tools\\bwcompat.exe";
+        bcfg.package_dir = "C:\\game dir";
+        bcfg.compat_upscaler = "dlss";
+        bcfg.compat_frame_generator = "off";
+        bcfg.compat_resolution = "1920x1080";
+        bcfg.data_root = "C:\\data";
+        lilith::BenchmarkOptions bo;
+        bo.warmup_s = 3;
+        bo.measure_s = 10;
+        bo.rounds = 2;
+        bo.keep_frame_limit = true;
+        bo.stress = "traffic";
+        bo.visual_quality_enabled = true;
+        bo.visual_quality = 82.5;
+        std::vector<std::string> specs = {"current", "profile + quality:BWCOMPAT_FRAME_CAP=60"};
+        const auto bcmd = lilith::BuildBenchmarkCommand(bcfg, bo, "C:\\out", specs);
+        auto has_arg_pair = [](const lilith::StageCommand& c, const std::string& a, const std::string& b) {
+            for (std::size_t i = 0; i + 1 < c.args.size(); ++i) {
+                if (c.args[i] == a && c.args[i + 1] == b) return true;
+            }
+            return false;
+        };
+        SX_REQUIRE(bcmd.executable == "C:\\tools\\bwcompat.exe");
+        SX_REQUIRE(!bcmd.args.empty() && bcmd.args[0] == "benchmark");
+        SX_REQUIRE(has_arg_pair(bcmd, "--warmup", "3"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--measure", "10"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--rounds", "2"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--out", "C:\\out"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--game", "C:\\game dir"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--stress", "traffic"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--visual-quality", "82.5"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--upscaler", "dlss"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--resolution", "1920x1080"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--variant", specs[1]));
+        bool found_keep = false;
+        for (const auto& a : bcmd.args) found_keep = found_keep || a == "--keep-frame-limit";
+        SX_REQUIRE(found_keep);
+        SX_REQUIRE(bcmd.command_line.find("\"C:\\game dir\"") != std::string::npos);
+
+        const std::string sample_json = R"({
+          "schema": "bwcompat.benchmark.v1",
+          "provenance": {"runtime_version": "0.2.0", "runtime_commit": "abc1234", "exporter_version": "0.2.0",
+            "gpu": "Test GPU", "driver": "1.2.3", "resolution": {"width": 1920, "height": 1080},
+            "upscaler": "dlss", "frame_generation": "off", "stress": "none", "keep_frame_limit": false,
+            "settings": [{"key": "frame_cap", "value": "60", "class": "interval"}]},
+          "summary": {"visual_quality_measured": false,
+            "best_effective_fps": {"run": "quality", "value": 61.5},
+            "best_effective_low_1pct": {"run": "quality", "value": 48.2},
+            "best_pacing_jitter_ms": {"run": "balanced", "value": 0.9},
+            "best_pacing_run": "balanced"},
+          "runs": [
+            {"label": "balanced", "round": 1, "rank": 2, "score": 74.5, "valid": true, "invalid_reasons": [],
+             "visual_quality": null,
+             "metrics": {"avg_fps": 58.0, "low_1pct_fps": 44.0, "effective_fps": 58.0, "effective_low_1pct_fps": 44.0,
+               "jitter_ms": 0.9, "p95_delta_ms": 6.5, "hitch_count": 4, "max_frame_ms": 42.0, "generated_frames": 0,
+               "cpu_ms_avg": 3.2, "gpu_ms_avg": 12.4, "peak_vram_mb": 7800.5, "frames": 1740, "displayed_frames": 1740}},
+            {"label": "quality", "round": 1, "rank": 1, "score": 88.1, "valid": true, "invalid_reasons": [],
+             "visual_quality": 92.0,
+             "metrics": {"avg_fps": 61.5, "low_1pct_fps": 48.2, "effective_fps": 61.5, "effective_low_1pct_fps": 48.2,
+               "jitter_ms": 1.4, "p95_delta_ms": 9.1, "hitch_count": 2, "max_frame_ms": 71.0, "generated_frames": 0,
+               "cpu_ms_avg": 3.1, "gpu_ms_avg": 13.0, "peak_vram_mb": 8100.0, "frames": 1845, "displayed_frames": 1845}},
+            {"label": "capped", "round": 1, "rank": 3, "score": 0.0, "valid": false, "invalid_reasons": ["focus_lost_or_alt_tab"],
+             "visual_quality": null,
+             "metrics": {"avg_fps": 30.0, "low_1pct_fps": 20.0, "effective_fps": 30.0, "effective_low_1pct_fps": 20.0,
+               "jitter_ms": 5.0, "p95_delta_ms": 20.0, "hitch_count": 12, "max_frame_ms": 250.0, "generated_frames": 0,
+               "cpu_ms_avg": 4.0, "gpu_ms_avg": 20.0, "peak_vram_mb": 7000.0, "frames": 900, "displayed_frames": 900}}
+          ]
+        })";
+        lilith::BenchmarkReport rep;
+        SX_REQUIRE(lilith::ParseBenchmarkJson(sample_json, rep));
+        SX_REQUIRE(rep.parsed);
+        SX_REQUIRE(rep.schema == "bwcompat.benchmark.v1");
+        SX_REQUIRE(rep.gpu == "Test GPU" && rep.runtime_commit == "abc1234");
+        SX_REQUIRE(rep.resolution == "1920x1080");
+        SX_REQUIRE(!rep.visual_quality_measured);
+        SX_REQUIRE(rep.best_fps_run == "quality" && std::fabs(rep.best_fps - 61.5) < 1e-9);
+        SX_REQUIRE(rep.best_pacing_run == "balanced");
+        SX_REQUIRE(rep.runs.size() == 3);
+        SX_REQUIRE(rep.runs[0].FileStem() == "balanced-r1");
+        SX_REQUIRE(rep.runs[1].has_visual_quality && std::fabs(rep.runs[1].visual_quality - 92.0) < 1e-9);
+        SX_REQUIRE(rep.runs[1].hitch_count == 2 && rep.runs[1].frames == 1845);
+        SX_REQUIRE(std::fabs(rep.runs[1].peak_vram_mb - 8100.0) < 1e-9);
+        SX_REQUIRE(!rep.runs[2].valid && rep.runs[2].invalid_reasons.size() == 1);
+        SX_REQUIRE(!rep.runs[2].invalid_reasons[0].empty());
+        lilith::BenchmarkReport badrep;
+        SX_REQUIRE(!lilith::ParseBenchmarkJson("{\"schema\":\"other\"}", badrep));
+        SX_REQUIRE(!badrep.error.empty());
+
+        const std::filesystem::path bench_tmp = std::filesystem::temp_directory_path() / "lilith-test-bench-5";
+        std::error_code bec;
+        std::filesystem::remove_all(bench_tmp, bec);
+        std::filesystem::create_directories(bench_tmp / "out", bec);
+        {
+            std::ofstream f(bench_tmp / "out" / "sample-r1.bench");
+            f << "version=0.2.0\nframes=3\nintervals_us=16667,33334,8000\n";
+        }
+        const auto frames = lilith::ParseBenchFrameIntervalsMs(bench_tmp / "out" / "sample-r1.bench");
+        SX_REQUIRE(frames.size() == 3);
+        SX_REQUIRE(std::fabs(frames[0] - 16.667) < 0.01);
+        SX_REQUIRE(std::fabs(frames[1] - 33.334) < 0.01);
+        SX_REQUIRE(std::fabs(frames[2] - 8.0) < 1e-6);
+        {
+            std::ofstream f(bench_tmp / "out" / "benchmark.json");
+            f << sample_json;
+            std::ofstream c(bench_tmp / "out" / "benchmark.csv");
+            c << "label,round\nbalanced,1\n";
+        }
+        std::filesystem::path saved_dir;
+        std::string save_err;
+        SX_REQUIRE(lilith::SaveBenchmarkHistory(bench_tmp, bench_tmp / "out", "20261230T000000Z", saved_dir, save_err));
+        SX_REQUIRE(save_err.empty());
+        SX_REQUIRE(std::filesystem::exists(saved_dir / "benchmark.json"));
+        SX_REQUIRE(std::filesystem::exists(saved_dir / "benchmark.csv"));
+        SX_REQUIRE(std::filesystem::exists(saved_dir / "sample-r1.bench"));
+        const auto hist = lilith::ListBenchmarkHistory(bench_tmp);
+        SX_REQUIRE(hist.size() == 1);
+        SX_REQUIRE(hist[0].runs == 3 && hist[0].valid_runs == 2);
+        SX_REQUIRE(std::fabs(hist[0].best_score - 88.1) < 1e-9);
+        SX_REQUIRE(hist[0].gpu == "Test GPU");
+
+        // Variant spec building with no saved profiles or presets yields the
+        // current-config baseline only.
+        const auto base_variants = lilith::BuildBenchmarkVariants(bcfg, {}, {}, bench_tmp);
+        SX_REQUIRE(base_variants.size() == 1 && base_variants[0].label == "current");
+        const auto preset_variants = lilith::BuildBenchmarkVariants(bcfg, {}, {"max-fps", "quality"}, bench_tmp);
+        SX_REQUIRE(preset_variants.size() == 3);
+        SX_REQUIRE(preset_variants[1].label == "max-fps");
+        SX_REQUIRE(preset_variants[1].spec.rfind("max-fps", 0) == 0);
+        SX_REQUIRE(preset_variants[2].label == "quality");
+
+        std::filesystem::remove_all(bench_tmp, bec);
+    }
+
+    // #6 Check my PC self-test pure evaluation, JSON round-trip.
+    {
+        const unsigned long long gb = 1024ULL * 1024ULL * 1024ULL;
+        lilith::MemoryRoomInputs mi;
+        mi.total_ram_bytes = 32ULL * gb;
+        mi.commit_available_bytes = 30ULL * gb;
+        mi.commit_limit_bytes = 40ULL * gb;
+        mi.pagefile_system_managed = true;
+        mi.c_free_bytes = 200ULL * gb;
+        auto rows = lilith::EvaluateMemorySelfTest(mi);
+        SX_REQUIRE(rows.size() == 3);
+        SX_REQUIRE(rows[0].id == "memory" && rows[0].status == lilith::SelfTestStatus::kPass);
+        SX_REQUIRE(rows[1].id == "pagefile" && rows[1].status == lilith::SelfTestStatus::kPass);
+        SX_REQUIRE(rows[2].id == "ram" && rows[2].status == lilith::SelfTestStatus::kPass);
+
+        mi.total_ram_bytes = 16ULL * gb;
+        mi.commit_available_bytes = 8ULL * gb;
+        rows = lilith::EvaluateMemorySelfTest(mi);
+        SX_REQUIRE(rows[0].status == lilith::SelfTestStatus::kWarn);  // system managed can grow
+        SX_REQUIRE(rows[2].status == lilith::SelfTestStatus::kWarn);  // low RAM flag
+        SX_REQUIRE(rows[2].value.find("20 GB or less") != std::string::npos);
+
+        mi.pagefile_system_managed = false;
+        mi.pagefile_max_mb = 8192;
+        rows = lilith::EvaluateMemorySelfTest(mi);
+        SX_REQUIRE(rows[0].status == lilith::SelfTestStatus::kWarn);
+        SX_REQUIRE(rows[1].status == lilith::SelfTestStatus::kWarn);
+        SX_REQUIRE(rows[1].value.find("8.0 GB") != std::string::npos);
+
+        mi.pagefile_max_mb = 65536;
+        rows = lilith::EvaluateMemorySelfTest(mi);
+        SX_REQUIRE(rows[1].status == lilith::SelfTestStatus::kPass);
+
+        // Short commit + nearly full disk is a distinct failure from a capped page file.
+        mi.pagefile_system_managed = true;
+        mi.c_free_bytes = 1ULL * gb;
+        rows = lilith::EvaluateMemorySelfTest(mi);
+        SX_REQUIRE(rows[0].status == lilith::SelfTestStatus::kFail);
+        SX_REQUIRE(rows[0].detail.find("cannot grow") != std::string::npos);
+
+        const auto feat_ok = lilith::EvaluateFeatureRow(true, true, true, true, true);
+        SX_REQUIRE(feat_ok.status == lilith::SelfTestStatus::kPass);
+        const auto feat_warn = lilith::EvaluateFeatureRow(true, true, true, false, true);
+        SX_REQUIRE(feat_warn.status == lilith::SelfTestStatus::kWarn);
+        SX_REQUIRE(feat_warn.detail.find("DXR 1.1") != std::string::npos);
+        const auto feat_fail = lilith::EvaluateFeatureRow(false, false, false, false, false);
+        SX_REQUIRE(feat_fail.status == lilith::SelfTestStatus::kFail);
+
+        lilith::SelfTestReport rep;
+        rep.completed = true;
+        rep.timestamp = "20261230T000000Z";
+        lilith::SelfTestRow r1;
+        r1.id = "adapter";
+        r1.title = "GPU adapter";
+        r1.status = lilith::SelfTestStatus::kPass;
+        r1.value = "Test GPU / NVIDIA / 8.0 GB VRAM / driver 1.2.3";
+        r1.detail = "Primary adapter picked by dedicated video memory.";
+        r1.setting = "Display";
+        rep.rows.push_back(r1);
+        lilith::SelfTestRow r2;
+        r2.id = "rebar";
+        r2.title = "Resizable BAR / GPU heap";
+        r2.status = lilith::SelfTestStatus::kWarn;
+        r2.value = "Unknown";
+        r2.detail = "Enable in BIOS.";
+        r2.setting = "Advanced";
+        rep.rows.push_back(r2);
+        SX_REQUIRE(rep.Count(lilith::SelfTestStatus::kPass) == 1);
+        SX_REQUIRE(rep.Count(lilith::SelfTestStatus::kWarn) == 1);
+        SX_REQUIRE(rep.Count(lilith::SelfTestStatus::kFail) == 0);
+        const std::string json_text = rep.ToJson();
+        SX_REQUIRE(json_text.find("lilith.selftest.v1") != std::string::npos);
+        lilith::SelfTestReport parsed;
+        std::string perr;
+        SX_REQUIRE(lilith::ParseSelfTestJson(json_text, parsed, perr));
+        SX_REQUIRE(perr.empty());
+        SX_REQUIRE(parsed.completed && parsed.timestamp == "20261230T000000Z");
+        SX_REQUIRE(parsed.rows.size() == 2);
+        SX_REQUIRE(parsed.rows[0].id == "adapter" && parsed.rows[0].status == lilith::SelfTestStatus::kPass);
+        SX_REQUIRE(parsed.rows[0].setting == "Display");
+        SX_REQUIRE(parsed.rows[1].status == lilith::SelfTestStatus::kWarn);
+        const std::string text = rep.ToText();
+        SX_REQUIRE(text.find("[warn] Resizable BAR / GPU heap") != std::string::npos);
+        SX_REQUIRE(text.find("1 pass, 1 warn, 0 fail") != std::string::npos);
+        lilith::SelfTestReport bad;
+        SX_REQUIRE(!lilith::ParseSelfTestJson("{\"schema\":\"other\"}", bad, perr));
+        SX_REQUIRE(!perr.empty());
+        SX_REQUIRE(lilith::ParseSelfTestStatus("fail") == lilith::SelfTestStatus::kFail);
+        SX_REQUIRE(lilith::ParseSelfTestStatus("weird") == lilith::SelfTestStatus::kInfo);
+
+        const std::filesystem::path st_path = std::filesystem::temp_directory_path() / "lilith-selftest-test" / "report.json";
+        std::string werr;
+        SX_REQUIRE(rep.SaveJson(st_path, werr));
+        SX_REQUIRE(werr.empty());
+        lilith::SelfTestReport loaded;
+        SX_REQUIRE(lilith::ParseSelfTestJson(std::string(""), loaded, perr) == false);
+        lilith::SelfTestReport loaded_file;
+        SX_REQUIRE(lilith::ParseSelfTestJson(json_text, loaded_file, perr));
+        std::error_code rec;
+        std::filesystem::remove_all(st_path.parent_path(), rec);
+    }
+
     std::cout << "[test_lilith_scaffold] PASSED (" << banner << ")\n";
     {
         // One launcher per profile: same path gives the same mutex name,
@@ -1945,6 +2196,191 @@ int main() {
         SX_REQUIRE(a.size() == std::string("Local\\BlackwallLilith-").size() + 16);
         SX_REQUIRE(a == a_upper);
         SX_REQUIRE(a != b);
+    }
+
+    // Issue #10: signed update manifests, channels, rollback and lock retries.
+    {
+        SX_REQUIRE(std::string(lilith::UpdateChannelName(lilith::UpdateChannel::kStable)) == "stable");
+        SX_REQUIRE(std::string(lilith::UpdateChannelName(lilith::UpdateChannel::kNightly)) == "nightly");
+        SX_REQUIRE(lilith::ParseUpdateChannelOrDefault("nightly") == lilith::UpdateChannel::kNightly);
+        SX_REQUIRE(lilith::ParseUpdateChannelOrDefault("NIGHTLY") == lilith::UpdateChannel::kNightly);
+        SX_REQUIRE(lilith::ParseUpdateChannelOrDefault("bogus") == lilith::UpdateChannel::kStable);
+
+        SX_REQUIRE(lilith::IsSafeUpdateRelativePath("lilith-launcher.exe"));
+        SX_REQUIRE(lilith::IsSafeUpdateRelativePath("plugins/sub/test.dll"));
+        SX_REQUIRE(lilith::IsSafeUpdateRelativePath("plugins\\sub\\test.dll"));
+        SX_REQUIRE(!lilith::IsSafeUpdateRelativePath(""));
+        SX_REQUIRE(!lilith::IsSafeUpdateRelativePath("../evil.exe"));
+        SX_REQUIRE(!lilith::IsSafeUpdateRelativePath("/abs/evil.exe"));
+        SX_REQUIRE(!lilith::IsSafeUpdateRelativePath("C:/evil.exe"));
+        SX_REQUIRE(!lilith::IsSafeUpdateRelativePath("a/../b"));
+
+        const std::string good_manifest = R"({
+            "schema": "lilith.update.v1",
+            "channel": "stable",
+            "version": "0.0.3",
+            "published": "2026-12-31T00:00:00Z",
+            "notes_url": "https://github.com/Blackwall-xs/blackwall-lilith/releases/tag/v0.0.3",
+            "signature": "bbbf13674729e85ba9f01c86049a7eaf0db5d5d63fd47ded68afd1209e787eb38bed8d79c0d01111fc4128327a9d4f6144f84b0a15587d0bd08e55a7a0e57e0e",
+            "files": [{
+                "path": "lilith-launcher.exe",
+                "url": "https://github.com/Blackwall-xs/blackwall-lilith/releases/download/v0.0.3/lilith-launcher.exe",
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "size": 1234
+            }]
+        })";
+        lilith::UpdateManifest man;
+        std::string err;
+        SX_REQUIRE(lilith::ParseUpdateManifest(good_manifest, man, err));
+        SX_REQUIRE(man.valid && man.version == "0.0.3" && man.channel == lilith::UpdateChannel::kStable);
+        SX_REQUIRE(man.files.size() == 1 && man.files[0].size == 1234);
+        const std::string expected_payload =
+            "lilith.update.v1\nchannel:stable\nversion:0.0.3\n"
+            "published:2026-12-31T00:00:00Z\n"
+            "notes_url:https://github.com/Blackwall-xs/blackwall-lilith/releases/tag/v0.0.3\n"
+            "file:lilith-launcher.exe|1234|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|https://github.com/Blackwall-xs/blackwall-lilith/releases/download/v0.0.3/lilith-launcher.exe\n";
+        SX_REQUIRE(lilith::CanonicalUpdatePayload(man) == expected_payload);
+        std::array<std::uint8_t, 32> test_pub{};
+        SX_REQUIRE(lilith::ParseEd25519PublicKeyHex(
+            "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664", test_pub));
+        SX_REQUIRE(lilith::VerifyUpdateManifestSignature(man, test_pub, err));
+        lilith::UpdateManifest tampered = man;
+        tampered.version = "0.0.4";
+        SX_REQUIRE(!lilith::VerifyUpdateManifestSignature(tampered, test_pub, err));
+        tampered = man;
+        tampered.signature_hex.clear();
+        SX_REQUIRE(!lilith::VerifyUpdateManifestSignature(tampered, test_pub, err));
+        tampered = man;
+        tampered.signature_hex[0] = tampered.signature_hex[0] == 'a' ? 'b' : 'a';
+        SX_REQUIRE(!lilith::VerifyUpdateManifestSignature(tampered, test_pub, err));
+
+        lilith::UpdateManifest bad;
+        SX_REQUIRE(!lilith::ParseUpdateManifest(R"({"schema":"other","version":"1","files":[]})", bad, err));
+        SX_REQUIRE(!lilith::ParseUpdateManifest(
+            R"({"schema":"lilith.update.v1","version":"1","files":[{"path":"../x.dll","url":"https://e.invalid/x","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]})",
+            bad, err));
+        SX_REQUIRE(!lilith::ParseUpdateManifest(
+            R"({"schema":"lilith.update.v1","version":"1","files":[{"path":"x.dll","url":"http://e.invalid/x","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]})",
+            bad, err));
+
+        const std::string releases_json = R"([
+            {"tag_name":"v0.0.6-nightly.2","prerelease":true,"draft":false,"html_url":"https://example.invalid/nightly",
+             "assets":[{"name":"update-manifest.json","browser_download_url":"https://example.invalid/n-man.json"},
+                       {"name":"update-manifest.sig","browser_download_url":"https://example.invalid/n-man.sig"}]},
+            {"tag_name":"v0.0.5","prerelease":false,"draft":false,"html_url":"https://example.invalid/stable",
+             "assets":[{"name":"update-manifest.json","browser_download_url":"https://example.invalid/s-man.json"},
+                       {"name":"update-manifest.sig","browser_download_url":"https://example.invalid/s-man.sig"}]},
+            {"tag_name":"v0.0.9-draft","prerelease":false,"draft":true,"html_url":"https://example.invalid/draft","assets":[]}
+        ])";
+        auto stable_rel = lilith::SelectReleaseForChannel(releases_json, "0.0.4", lilith::UpdateChannel::kStable);
+        SX_REQUIRE(stable_rel.ok && stable_rel.update_available);
+        SX_REQUIRE(stable_rel.latest_version == "v0.0.5");
+        SX_REQUIRE(stable_rel.manifest_asset_url == "https://example.invalid/s-man.json");
+        SX_REQUIRE(stable_rel.signature_asset_url == "https://example.invalid/s-man.sig");
+        auto nightly_rel = lilith::SelectReleaseForChannel(releases_json, "0.0.4", lilith::UpdateChannel::kNightly);
+        SX_REQUIRE(nightly_rel.ok && nightly_rel.update_available);
+        SX_REQUIRE(nightly_rel.latest_version == "v0.0.6-nightly.2");
+        auto uptodate = lilith::SelectReleaseForChannel(releases_json, "0.0.5", lilith::UpdateChannel::kStable);
+        SX_REQUIRE(uptodate.ok && !uptodate.update_available);
+        auto bad_rel = lilith::SelectReleaseForChannel("not json", "0.0.1", lilith::UpdateChannel::kStable);
+        SX_REQUIRE(!bad_rel.ok);
+
+        // Staged update apply + rollback.
+        TempDirGuard upd("lilith_update");
+        const std::filesystem::path stage = upd.path / "stage";
+        const std::filesystem::path install = upd.path / "install";
+        const std::filesystem::path backups = upd.path / "backups";
+        std::filesystem::create_directories(stage / "plugins");
+        std::filesystem::create_directories(install);
+        const std::string old_exe = "old-launcher-binary";
+        const std::string new_exe = "new-launcher-binary";
+        const std::string new_dll = "new-plugin-binary";
+        {
+            std::ofstream(install / "lilith-launcher.exe", std::ios::binary) << old_exe;
+            std::ofstream(stage / "lilith-launcher.exe", std::ios::binary) << new_exe;
+            std::ofstream(stage / "plugins" / "new.dll", std::ios::binary) << new_dll;
+        }
+        lilith::UpdateManifest apply_man;
+        apply_man.valid = true;
+        apply_man.schema = "lilith.update.v1";
+        apply_man.version = "0.0.3";
+        apply_man.published = "2026-12-31T00:00:00Z";
+        lilith::UpdateFileEntry fe;
+        fe.path = "lilith-launcher.exe";
+        fe.url = "https://example.invalid/launcher.exe";
+        fe.size = new_exe.size();
+        fe.sha256 = lilith::ComputeSha256Hex(reinterpret_cast<const std::uint8_t*>(new_exe.data()), new_exe.size());
+        apply_man.files.push_back(fe);
+        lilith::UpdateFileEntry fe2;
+        fe2.path = "plugins/new.dll";
+        fe2.url = "https://example.invalid/new.dll";
+        fe2.size = new_dll.size();
+        fe2.sha256 = lilith::ComputeSha256Hex(reinterpret_cast<const std::uint8_t*>(new_dll.data()), new_dll.size());
+        apply_man.files.push_back(fe2);
+        SX_REQUIRE(lilith::VerifyUpdateFilesInStage(apply_man, stage, err));
+        lilith::UpdateApplyResult ar;
+        SX_REQUIRE(lilith::ApplyUpdateFromStage(apply_man, "0.0.2", stage, install, backups, 1, 5, ar));
+        SX_REQUIRE(ar.ok && !ar.rolled_back && ar.attempts_used >= 1);
+        auto read_file = [](const std::filesystem::path& p) {
+            std::ifstream in(p, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        SX_REQUIRE(read_file(install / "lilith-launcher.exe") == new_exe);
+        SX_REQUIRE(read_file(install / "plugins" / "new.dll") == new_dll);
+        SX_REQUIRE(read_file(ar.backup_dir / "files" / "lilith-launcher.exe") == old_exe);
+        SX_REQUIRE(std::filesystem::is_regular_file(ar.backup_dir / "backup.json"));
+        SX_REQUIRE(lilith::LatestUpdateBackup(backups) == ar.backup_dir);
+        SX_REQUIRE(lilith::RollbackUpdate(ar.backup_dir, install, 1, 5, err));
+        SX_REQUIRE(read_file(install / "lilith-launcher.exe") == old_exe);
+        SX_REQUIRE(!std::filesystem::exists(install / "plugins" / "new.dll"));
+        SX_REQUIRE(!lilith::RollbackUpdate(upd.path / "missing", install, 1, 5, err));
+
+        bool has_uchan = false;
+        for (const auto& f : lilith::GetConfigSchemaTable()) {
+            if (std::string(f.key) == "update_channel") has_uchan = true;
+        }
+        SX_REQUIRE(has_uchan);
+        lilith::LauncherConfig ucfg;
+        ucfg.update_channel = "nightly";
+        SX_REQUIRE(lilith::SerializeConfig(ucfg).find("\"update_channel\": \"nightly\"") != std::string::npos);
+
+        // Tampered staged file fails verification.
+        {
+            std::ofstream(stage / "lilith-launcher.exe", std::ios::binary) << "tampered";
+        }
+        SX_REQUIRE(!lilith::VerifyUpdateFilesInStage(apply_man, stage, err));
+
+#if defined(_WIN32)
+        // Locked target: retries, fails cleanly, leaves old file intact and rolls back.
+        {
+            std::ofstream(stage / "lilith-launcher.exe", std::ios::binary) << new_exe;
+            const std::filesystem::path target = install / "lilith-launcher.exe";
+            HANDLE h = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            SX_REQUIRE(h != INVALID_HANDLE_VALUE);
+            lilith::UpdateApplyResult locked_res;
+            const bool ok = lilith::ApplyUpdateFromStage(apply_man, "0.0.2", stage, install, backups, 1, 10, locked_res);
+            SX_REQUIRE(!ok);
+            SX_REQUIRE(locked_res.rolled_back);
+            SX_REQUIRE(locked_res.lock_reason.find("file locked") != std::string::npos);
+            SX_REQUIRE(locked_res.error.find("restored previous version") != std::string::npos);
+            CloseHandle(h);
+            SX_REQUIRE(read_file(target) == old_exe);
+
+            // Retry succeeds once the handle is released before attempts run out.
+            h = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            SX_REQUIRE(h != INVALID_HANDLE_VALUE);
+            std::thread release_thread([h]() {
+                std::this_thread::sleep_for(std::chrono::milliseconds(60));
+                CloseHandle(h);
+            });
+            lilith::UpdateApplyResult retry_res;
+            const bool ok2 = lilith::ApplyUpdateFromStage(apply_man, "0.0.2", stage, install, backups, 12, 25, retry_res);
+            release_thread.join();
+            SX_REQUIRE(ok2);
+            SX_REQUIRE(retry_res.attempts_used >= 2);
+            SX_REQUIRE(read_file(target) == new_exe);
+        }
+#endif
     }
 
     return 0;

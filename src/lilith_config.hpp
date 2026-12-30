@@ -42,6 +42,7 @@ struct LauncherConfig {
     bool setup_complete = false;
     std::string engine = "blackwall";
     std::string launcher_language = "auto";
+    std::string update_channel = "stable";
     std::string active_profile = "Default";
     std::string compat_renderer = "auto";
     std::string compat_exe_path;

@@ -37,10 +37,13 @@ add_library(lilith_core STATIC
     src/lilith_import.cpp
     src/lilith_i18n.cpp
     src/lilith_compat_ini.cpp
+    src/lilith_update.cpp
     src/lilith_multiplayer.cpp
     src/lilith_preflight.cpp
     src/lilith_mods.cpp
     src/lilith_shaders.cpp
+    src/lilith_benchmark.cpp
+    src/lilith_selftest.cpp
 )
 if(WIN32)
     target_link_libraries(lilith_core PUBLIC winhttp shell32 d3d12 dxgi)
