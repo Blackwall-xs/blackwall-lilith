@@ -18,6 +18,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <tlhelp32.h>
 #else
 #include <fcntl.h>
 #include <signal.h>
@@ -478,6 +479,7 @@ ChildProcessRunner::~ChildProcessRunner() {
 }
 
 void ChildProcessRunner::JoinThreads() {
+    if (IsPaused()) Resume();
     if (wait_thread_.joinable()) {
         wait_thread_.join();
     }
@@ -530,6 +532,10 @@ bool ChildProcessRunner::Start(
     stop_requested_.store(false);
     result_ = RunResult{};
     result_.log_path = log_path_;
+    {
+        std::lock_guard<std::mutex> progress_lock(state_mutex_);
+        prepare_progress_.Reset();
+    }
 
 #if defined(_WIN32)
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
@@ -642,6 +648,10 @@ bool ChildProcessRunner::Start(
                     if (log_file.is_open()) {
                         log_file << "[" << src_name << "] " << line << "\n";
                     }
+                }
+                if (stage_ == LaunchStage::kWarmup) {
+                    std::lock_guard<std::mutex> progress_lock(state_mutex_);
+                    prepare_progress_.FeedLine(line);
                 }
                 if (stage_ == LaunchStage::kWarmup && line.find("[warmup] ") != std::string_view::npos) {
                     WarmupSummary ws;
@@ -766,10 +776,74 @@ bool ChildProcessRunner::IsRunning() const {
     return running_.load();
 }
 
+bool ChildProcessRunner::Pause() {
+#if defined(_WIN32)
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!running_.load() || process_id_ == 0 || !paused_threads_.empty()) return false;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    THREADENTRY32 te{};
+    te.dwSize = sizeof(te);
+    bool any = false;
+    if (Thread32First(snap, &te)) {
+        do {
+            if (te.th32OwnerProcessID != process_id_) continue;
+            HANDLE th = OpenThread(THREAD_SUSPEND_RESUME, FALSE, te.th32ThreadID);
+            if (th == nullptr) continue;
+            if (SuspendThread(th) != static_cast<DWORD>(-1)) {
+                paused_threads_.push_back(th);
+                any = true;
+            } else {
+                CloseHandle(th);
+            }
+        } while (Thread32Next(snap, &te));
+    }
+    CloseHandle(snap);
+    return any;
+#else
+    return false;
+#endif
+}
+
+bool ChildProcessRunner::Resume() {
+#if defined(_WIN32)
+    std::vector<void*> threads;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        threads.swap(paused_threads_);
+    }
+    bool any = false;
+    for (void* raw : threads) {
+        HANDLE th = static_cast<HANDLE>(raw);
+        if (ResumeThread(th) != static_cast<DWORD>(-1)) any = true;
+        CloseHandle(th);
+    }
+    return any;
+#else
+    return false;
+#endif
+}
+
+PrepareProgress ChildProcessRunner::PrepareProgressCopy() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return prepare_progress_;
+}
+
+bool ChildProcessRunner::IsPaused() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+#if defined(_WIN32)
+    return !paused_threads_.empty();
+#else
+    return false;
+#endif
+}
+
 void ChildProcessRunner::RequestStop(std::uint32_t grace_ms) {
     if (!IsRunning()) {
         return;
     }
+    // A suspended child cannot answer the close request; resume it first.
+    if (IsPaused()) Resume();
     stop_requested_.store(true);
 #if defined(_WIN32)
     if (process_id_ != 0) {

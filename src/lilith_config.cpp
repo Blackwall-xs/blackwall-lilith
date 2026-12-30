@@ -45,6 +45,10 @@ bool IsAllowedEngine(std::string_view val) {
     return val == "blackwall" || val == "compatibility";
 }
 
+bool IsAllowedUpdateChannel(std::string_view val) {
+    return val == "stable" || val == "nightly";
+}
+
 bool IsAllowedCompatRenderer(std::string_view val) {
     return val == "auto" || val == "translated" || val == "native";
 }
@@ -208,6 +212,7 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
         {"setup_complete", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
         {"engine", ConfigFieldType::kEnum, "blackwall", 0, 0, "blackwall,compatibility", "one of {blackwall, compatibility}"},
         {"launcher_language", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedLauncherLanguages, "auto or supported UI locale"},
+        {"update_channel", ConfigFieldType::kEnum, "stable", 0, 0, "stable,nightly", "one of {stable, nightly}"},
         {"active_profile", ConfigFieldType::kString, "Default", 0, 0, nullptr, "active named profile"},
         {"compat_renderer", ConfigFieldType::kEnum, "auto", 0, 0, "auto,translated,native", "one of {auto, translated, native}"},
         {"compat_exe_path", ConfigFieldType::kPath, "", 0, 0, nullptr, "empty or absolute path to title .exe for Blackwall Compatibility"},
@@ -554,6 +559,24 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
             }
         }
     }
+    if (const json::Value* vuc = root.Find("update_channel")) {
+        if (!vuc->IsString()) {
+            cfg.update_channel = "stable";
+            res.modified_on_load = true;
+            res.warnings.push_back("Config key 'update_channel' had invalid type; reset to 'stable'.");
+        } else {
+            const std::string lower = ToLowerAscii(vuc->string_val);
+            if (!IsAllowedUpdateChannel(lower)) {
+                cfg.update_channel = "stable";
+                res.modified_on_load = true;
+                res.warnings.push_back("Config key 'update_channel' unsupported value '" + vuc->string_val +
+                                       "'; clamped to 'stable'.");
+            } else {
+                if (lower != vuc->string_val) res.modified_on_load = true;
+                cfg.update_channel = lower;
+            }
+        }
+    }
     if (const json::Value* vr = root.Find("compat_renderer")) {
         if (!vr->IsString()) {
             cfg.compat_renderer = "auto";
@@ -766,6 +789,7 @@ std::string SerializeConfig(const LauncherConfig& cfg) {
     obj.Set("setup_complete", json::Value::MakeBool(cfg.setup_complete));
     obj.Set("engine", json::Value::MakeString(cfg.engine));
     obj.Set("launcher_language", json::Value::MakeString(cfg.launcher_language));
+    obj.Set("update_channel", json::Value::MakeString(cfg.update_channel));
     obj.Set("active_profile", json::Value::MakeString(cfg.active_profile));
     obj.Set("compat_renderer", json::Value::MakeString(cfg.compat_renderer));
     obj.Set("compat_exe_path", json::Value::MakeString(cfg.compat_exe_path));
@@ -926,6 +950,9 @@ bool ValidateConfigForSave(
     }
     if (!IsAllowedEngine(cfg.engine)) {
         errors_out.push_back("Invalid engine '" + cfg.engine + "' (expected 'blackwall' or 'compatibility').");
+    }
+    if (!IsAllowedUpdateChannel(cfg.update_channel)) {
+        errors_out.push_back("Invalid update_channel '" + cfg.update_channel + "' (expected 'stable' or 'nightly').");
     }
     if (!IsAllowedCompatRenderer(cfg.compat_renderer)) {
         errors_out.push_back("Invalid compat_renderer '" + cfg.compat_renderer +
@@ -1659,6 +1686,7 @@ constexpr RowMetaEntry kRowMetaTable[] = {
     {"##s_pcrn", false, 0},
     {"##s_ovth", false, 0},
     {"s_hban", false, 0},
+    {"s_uchan", false, 0},
     // Controls and audio
     {"s_mnk", true, 0},
     {"b_naim", true, 0},
