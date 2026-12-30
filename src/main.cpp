@@ -1034,6 +1034,27 @@ int main(int argc, char** argv) {
         }
     }
 
+#if defined(_WIN32)
+    // One launcher per profile: a second launch focuses the open window and
+    // exits instead of opening another window for the same profile.
+    HANDLE single_instance_mutex = nullptr;
+    {
+        const std::string mutex_name = lilith::InstanceMutexName(config_path.string());
+        const std::wstring mutex_wide(mutex_name.begin(), mutex_name.end());
+        single_instance_mutex = CreateMutexW(nullptr, TRUE, mutex_wide.c_str());
+        if (single_instance_mutex != nullptr && GetLastError() == ERROR_ALREADY_EXISTS) {
+            HWND existing = FindWindowW(L"SDL_app", L"Blackwall");
+            if (existing == nullptr) existing = FindWindowW(nullptr, L"Blackwall");
+            if (existing != nullptr) {
+                if (IsIconic(existing)) ShowWindowAsync(existing, SW_RESTORE);
+                SetForegroundWindow(existing);
+            }
+            CloseHandle(single_instance_mutex);
+            return 0;
+        }
+    }
+#endif
+
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "lilith: SDL_Init failed: %s\n", SDL_GetError());
         return 1;

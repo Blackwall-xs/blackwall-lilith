@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #ifndef LILITH_VERSION_MAJOR
 #define LILITH_VERSION_MAJOR 0
@@ -82,6 +83,7 @@ struct CliOptions {
 CliAction ParseCliArgs(int argc, const char* const* argv, std::string& error_out);
 CliAction ParseCliArgs(int argc, const char* const* argv, CliOptions& opts_out, std::string& error_out);
 std::string FormatHelpText();
+std::string InstanceMutexName(std::string_view profile_path);
 float ClampDpiScale(float scale);
 void RgbaToFloat4(std::uint32_t rgba, float out[4]);
 

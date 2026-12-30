@@ -3,6 +3,8 @@
 
 #include "lilith_scaffold.hpp"
 
+#include <cstdio>
+
 #include <cmath>
 #include <cstring>
 
@@ -153,6 +155,21 @@ void RgbaToFloat4(std::uint32_t rgba, float out[4]) {
     out[1] = static_cast<float>((rgba >> 16U) & 0xFFU) / 255.0f;
     out[2] = static_cast<float>((rgba >> 8U) & 0xFFU) / 255.0f;
     out[3] = static_cast<float>(rgba & 0xFFU) / 255.0f;
+}
+
+std::string InstanceMutexName(std::string_view profile_path) {
+    // One launcher per resolved config/profile path. FNV-1a over the path
+    // lowercased so the name is stable across launches and path spelling.
+    std::uint64_t hash = 1469598103934665603ULL;
+    for (char ch : profile_path) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        const unsigned char lower = (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + 32) : c;
+        hash ^= lower;
+        hash *= 1099511628211ULL;
+    }
+    char hex[17];
+    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(hash));
+    return std::string("Local\\BlackwallLilith-") + hex;
 }
 
 }  // namespace lilith

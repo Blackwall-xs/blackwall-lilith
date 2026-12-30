@@ -1516,5 +1516,17 @@ int main() {
     }
 
     std::cout << "[test_lilith_scaffold] PASSED (" << banner << ")\n";
+    {
+        // One launcher per profile: same path gives the same mutex name,
+        // different paths differ, and Windows letter case does not matter.
+        const std::string a = lilith::InstanceMutexName("C:\\Users\\Player\\AppData\\Lilith\\config.json");
+        const std::string a_upper = lilith::InstanceMutexName("c:\\USERS\\player\\appdata\\lilith\\CONFIG.JSON");
+        const std::string b = lilith::InstanceMutexName("D:\\Profiles\\other\\config.json");
+        SX_REQUIRE(a.rfind("Local\\BlackwallLilith-", 0) == 0);
+        SX_REQUIRE(a.size() == std::string("Local\\BlackwallLilith-").size() + 16);
+        SX_REQUIRE(a == a_upper);
+        SX_REQUIRE(a != b);
+    }
+
     return 0;
 }
