@@ -9,6 +9,7 @@
 #include "lilith_multiplayer.hpp"
 #include "lilith_preflight.hpp"
 #include "lilith_shaders.hpp"
+#include "lilith_benchmark.hpp"
 #include "lilith_diag.hpp"
 #include "lilith_env.hpp"
 #include "lilith_runner.hpp"
@@ -76,6 +77,7 @@ enum class TopTab {
     kTools = 5,
     kEngines = 6,
     kMultiplayer = 7,
+    kBenchmark = 8,
 };
 
 enum class SettingsSubTab {
@@ -1361,6 +1363,32 @@ int main(int argc, char** argv) {
     lilith::ShaderCacheBreakdown shader_breakdown;
     lilith::DstorageCheck dstorage_check;
     bool ds_warn_popup = false;
+
+    // Benchmark tab state (#5).
+    int bench_warmup_s = 5;
+    int bench_measure_s = 30;
+    int bench_rounds = 1;
+    int bench_stress_idx = 0;
+    bool bench_keep_limit = false;
+    bool bench_visual_enabled = false;
+    float bench_visual_quality = 85.0f;
+    std::string bench_out_dir;
+    std::string bench_error;
+    std::string bench_saved_dir;
+    lilith::BenchmarkReport bench_report;
+    lilith::BenchProgress bench_progress;
+    std::vector<double> bench_frame_ms;
+    int bench_selected_run = 0;
+    int bench_compare_a = 0;
+    int bench_compare_b = 1;
+    Uint64 bench_started_ms = 0;
+    Uint64 bench_estimate_ms = 0;
+    std::vector<std::string> bench_matrix_profiles;
+    std::vector<std::string> bench_matrix_presets;
+    std::vector<lilith::BenchmarkHistoryEntry> bench_history;
+    bool bench_history_loaded = false;
+    FolderDialogState bench_export_json_dialog;
+    FolderDialogState bench_export_csv_dialog;
     Uint64 play_started_ticks_ms = 0;
     bool open_play_menu_requested = false;
     bool open_dock_menu_requested = false;
@@ -2340,6 +2368,30 @@ int main(int argc, char** argv) {
         poll_path_dialog(dlss_dialog, edit_dlss_path, sizeof(edit_dlss_path), 2, "DLSS folder updated");
         poll_path_dialog(shader_replace_dialog, edit_shader_replace, sizeof(edit_shader_replace), 3, "Shader replacements folder updated");
 
+        // Poll benchmark export save dialogs.
+        auto poll_export_dialog = [&](FolderDialogState& dlg, const char* src_name) {
+            std::lock_guard<std::mutex> lock(dlg.mutex);
+            if (!dlg.has_result) return;
+            dlg.has_result = false;
+            if (!dlg.error.empty()) {
+                bench_error = "Export failed: " + dlg.error;
+                return;
+            }
+            if (dlg.selected_path.empty() || bench_out_dir.empty()) return;
+            std::error_code cec;
+            std::filesystem::copy_file(std::filesystem::path(bench_out_dir) / src_name,
+                                       std::filesystem::path(dlg.selected_path),
+                                       std::filesystem::copy_options::overwrite_existing, cec);
+            if (cec) {
+                bench_error = "Export failed: " + cec.message();
+            } else {
+                log_buffer.Push(lilith::LogSignal::kPass, "benchmark", "Exported " + std::string(src_name) + " to " + dlg.selected_path);
+                show_toast("Benchmark exported", kColOk);
+            }
+        };
+        poll_export_dialog(bench_export_json_dialog, "benchmark.json");
+        poll_export_dialog(bench_export_csv_dialog, "benchmark.csv");
+
         // Poll async GitHub update check.
         {
             std::lock_guard<std::mutex> lock(update_mutex);
@@ -2384,7 +2436,7 @@ int main(int argc, char** argv) {
             lilith::RunResult rr;
             if (child_runner.PollResult(rr) && rr.finished &&
                 (progress_label == "Running..." || progress_label == "Running (Safe Mode)..." ||
-                 progress_label == "Preparing shaders...")) {
+                 progress_label == "Preparing shaders..." || progress_label == "Running benchmark...")) {
                 const std::filesystem::path logs_dir = std::filesystem::path(cfg.data_root) / "logs";
                 if (active_run_is_play) {
                     lilith::ClearUncleanEndMarker(logs_dir);
@@ -2476,6 +2528,46 @@ int main(int argc, char** argv) {
                                 last_win_events = std::move(evs);
                             });
                         }
+                    }
+                } else if (progress_label == "Running benchmark...") {
+                    play_after_warmup = false;
+                    if (rr.outcome == lilith::RunOutcome::kClean) {
+                        progress_fraction = 1.0f;
+                        bench_error.clear();
+                        if (lilith::LoadBenchmarkReport(std::filesystem::path(bench_out_dir) / "benchmark.json", bench_report)) {
+                            progress_label = "Benchmark complete";
+                            std::string save_err;
+                            std::filesystem::path saved;
+                            if (lilith::SaveBenchmarkHistory(cfg.data_root, bench_out_dir,
+                                                             lilith::CurrentUtcTimestampCompact(), saved, save_err)) {
+                                bench_saved_dir = saved.string();
+                            } else {
+                                bench_saved_dir.clear();
+                                log_buffer.Push(lilith::LogSignal::kWarn, "benchmark", save_err);
+                            }
+                            bench_history_loaded = false;
+                            bench_selected_run = 0;
+                            bench_compare_a = 0;
+                            bench_compare_b = bench_report.runs.size() > 1 ? 1 : 0;
+                            bench_frame_ms.clear();
+                            if (!bench_report.runs.empty()) {
+                                bench_frame_ms = lilith::ParseBenchFrameIntervalsMs(
+                                    std::filesystem::path(bench_out_dir) / (bench_report.runs[0].FileStem() + ".bench"));
+                            }
+                            show_toast("Benchmark complete", kColOk);
+                        } else {
+                            bench_error = bench_report.error.empty() ? std::string("Benchmark report could not be read.") : bench_report.error;
+                            progress_label = "Benchmark failed";
+                            log_buffer.Push(lilith::LogSignal::kFail, "benchmark", bench_error);
+                        }
+                    } else if (rr.outcome == lilith::RunOutcome::kStoppedByUser) {
+                        progress_fraction = 0.0f;
+                        progress_label = "Benchmark cancelled";
+                    } else {
+                        progress_fraction = 0.0f;
+                        bench_error = "Benchmark exited with code " + std::to_string(rr.exit_code);
+                        progress_label = "Benchmark failed";
+                        log_buffer.Push(lilith::LogSignal::kFail, "benchmark", bench_error);
                     }
                 } else {
                     if (rr.outcome == lilith::RunOutcome::kClean) {
@@ -2658,27 +2750,27 @@ int main(int argc, char** argv) {
         };
 
         // Centered capsule navigation bar (hidden during first-time setup and engine picker).
-        const char* nav_labels[] = {Tr("Play"), Tr("Settings"), Tr("Saves"), Tr("Mods"), Tr("Multiplayer"), Tr("Shaders"), Tr("System")};
-        const TopTab nav_tabs[] = {TopTab::kPlay, TopTab::kSettings, TopTab::kSaves, TopTab::kMods, TopTab::kMultiplayer, TopTab::kTools, TopTab::kSystem};
+        const char* nav_labels[] = {Tr("Play"), Tr("Settings"), Tr("Saves"), Tr("Mods"), Tr("Multiplayer"), Tr("Shaders"), Tr("Benchmark"), Tr("System")};
+        const TopTab nav_tabs[] = {TopTab::kPlay, TopTab::kSettings, TopTab::kSaves, TopTab::kMods, TopTab::kMultiplayer, TopTab::kTools, TopTab::kBenchmark, TopTab::kSystem};
         const float pill_h = 46.0f * s;
         float max_nav_w = 92.0f * s;
         ImGui::PushFont(fonts.body_bold);
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < 8; ++i) {
             max_nav_w = (std::max)(max_nav_w, ImGui::CalcTextSize(nav_labels[i]).x + 28.0f * s);
         }
         ImGui::PopFont();
-        const float pill_w = std::clamp(max_nav_w * 7.0f + 8.0f * s, 760.0f * s, (std::min)(1080.0f * s, W - 380.0f * s));
+        const float pill_w = std::clamp(max_nav_w * 8.0f + 8.0f * s, 860.0f * s, (std::min)(1180.0f * s, W - 380.0f * s));
         const float pill_x = w0.x + (W - pill_w) * 0.5f;
         const float pill_y = w0.y + 15.0f * s;
         if (show_chrome) {
             int cur_nav = -1;
-            for (int i = 0; i < 7; ++i) {
+            for (int i = 0; i < 8; ++i) {
                 if (nav_tabs[i] == active_tab) { cur_nav = i; break; }
             }
             ImGui::SetCursorScreenPos(ImVec2(pill_x, pill_y));
-            const int picked_tab = DrawSegmentedControl("top_nav", nav_labels, 7, cur_nav,
+            const int picked_tab = DrawSegmentedControl("top_nav", nav_labels, 8, cur_nav,
                                                         pill_w, pill_h, s, fonts.body_bold);
-            if (picked_tab >= 0 && picked_tab < 7 && picked_tab != cur_nav) {
+            if (picked_tab >= 0 && picked_tab < 8 && picked_tab != cur_nav) {
                 active_tab = nav_tabs[picked_tab];
             }
         }
@@ -5520,6 +5612,439 @@ int main(int argc, char** argv) {
                     ImGui::EndChild();
                     ImGui::PopStyleColor();
                 }
+            } else if (active_tab == TopTab::kBenchmark) {
+                auto bench_fmt1 = [](double bv) -> std::string {
+                    char bbuf[32];
+                    std::snprintf(bbuf, sizeof(bbuf), "%.1f", bv);
+                    return std::string(bbuf);
+                };
+                const bool bench_running = is_running && progress_label == "Running benchmark...";
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
+                ImGui::BeginChild("bench_scroll", ImVec2(cw, ch), ImGuiChildFlags_None);
+                const float bw = (std::max)(760.0f * s, ImGui::GetContentRegionAvail().x - 14.0f * s);
+
+                ImGui::PushFont(fonts.page);
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Benchmark"));
+                ImGui::PopFont();
+                ImGui::TextColored(Rgba(kColTextMuted), "%s",
+                                   Tr("Run pacing benchmarks through Blackwall Compatibility and compare profiles and presets."));
+                ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
+
+                if (bench_running) {
+                    const auto bl_entries = log_buffer.Snapshot();
+                    for (const auto& e : bl_entries) bench_progress.FeedLine(e.text);
+                    if (bench_progress.total > 0) {
+                        progress_fraction = 0.05f + 0.9f * (static_cast<float>(bench_progress.done) / static_cast<float>(bench_progress.total));
+                    }
+                }
+
+                if (!is_compat) {
+                    ImGui::PushFont(fonts.body);
+                    ImGui::TextColored(Rgba(kColWarn), "%s", Tr("Benchmark is only available when Blackwall Compatibility is the selected engine."));
+                    ImGui::PopFont();
+                    ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+                }
+
+                // --- Setup card -----------------------------------------------------
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
+                ImGui::BeginChild("bench_setup_card", ImVec2(bw, 252.0f * s), ImGuiChildFlags_Borders);
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 14.0f * s));
+                ImGui::PushFont(fonts.title);
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Run setup"));
+                ImGui::PopFont();
+
+                ImGui::PushFont(fonts.small);
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 54.0f * s));
+                ImGui::TextColored(Rgba(kColTextSub), "%s", Tr("Warmup (s)"));
+                ImGui::SameLine(0.0f, 8.0f * s);
+                ImGui::SetNextItemWidth(84.0f * s);
+                ImGui::InputInt("##bench_warm", &bench_warmup_s, 0, 0);
+                if (bench_warmup_s < 1) bench_warmup_s = 1;
+                if (bench_warmup_s > 600) bench_warmup_s = 600;
+                ImGui::SameLine(0.0f, 18.0f * s);
+                ImGui::TextColored(Rgba(kColTextSub), "%s", Tr("Measure (s)"));
+                ImGui::SameLine(0.0f, 8.0f * s);
+                ImGui::SetNextItemWidth(84.0f * s);
+                ImGui::InputInt("##bench_meas", &bench_measure_s, 0, 0);
+                if (bench_measure_s < 1) bench_measure_s = 1;
+                if (bench_measure_s > 900) bench_measure_s = 900;
+                ImGui::SameLine(0.0f, 18.0f * s);
+                ImGui::TextColored(Rgba(kColTextSub), "%s", Tr("Rounds"));
+                ImGui::SameLine(0.0f, 8.0f * s);
+                ImGui::SetNextItemWidth(70.0f * s);
+                ImGui::InputInt("##bench_rounds", &bench_rounds, 0, 0);
+                if (bench_rounds < 1) bench_rounds = 1;
+                if (bench_rounds > 20) bench_rounds = 20;
+                ImGui::SameLine(0.0f, 18.0f * s);
+                const char* bench_stress_items[] = {Tr("Stress: none"), Tr("Stress: traffic"), Tr("Stress: crowd"), Tr("Stress: both")};
+                ImGui::SetNextItemWidth(176.0f * s);
+                ImGui::Combo("##bench_stress", &bench_stress_idx, bench_stress_items, 4);
+                ImGui::SameLine(0.0f, 18.0f * s);
+                ImGui::Checkbox(Tr("Keep frame limit"), &bench_keep_limit);
+
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 98.0f * s));
+                ImGui::Checkbox(Tr("Visual quality score"), &bench_visual_enabled);
+                ImGui::SameLine(0.0f, 12.0f * s);
+                ImGui::BeginDisabled(!bench_visual_enabled);
+                ImGui::SetNextItemWidth(240.0f * s);
+                ImGui::SliderFloat("##bench_vq", &bench_visual_quality, 0.0f, 100.0f, "%.0f / 100");
+                ImGui::EndDisabled();
+                ImGui::SameLine(0.0f, 18.0f * s);
+                ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Score = 35% avg FPS, 25% 1% low, 15% pacing smoothness, 25% visual quality (when measured)."));
+
+                auto bench_toggle_list = [](std::vector<std::string>& list, const std::string& value, bool on) {
+                    auto it = std::find(list.begin(), list.end(), value);
+                    if (on && it == list.end()) list.push_back(value);
+                    if (!on && it != list.end()) list.erase(it);
+                };
+
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 140.0f * s));
+                ImGui::TextColored(Rgba(kColTextSub), "%s", Tr("Preset matrix"));
+                const char* bench_presets[] = {"max-fps", "performance", "balanced", "quality", "max-quality"};
+                float bcx = 20.0f * s + 132.0f * s;
+                for (const char* bp : bench_presets) {
+                    const bool on = std::find(bench_matrix_presets.begin(), bench_matrix_presets.end(), bp) != bench_matrix_presets.end();
+                    ImGui::SetCursorPos(ImVec2(bcx, 136.0f * s));
+                    bool v = on;
+                    std::string bl = bp;
+                    if (ImGui::Checkbox(bl.c_str(), &v)) bench_toggle_list(bench_matrix_presets, bp, v);
+                    bcx += ImGui::CalcTextSize(bp).x + 40.0f * s + 26.0f * s;
+                }
+
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 174.0f * s));
+                ImGui::TextColored(Rgba(kColTextSub), "%s", Tr("Saved profiles"));
+                auto bench_profiles_avail = lilith::ListNamedProfiles(cfg.data_root);
+                bench_profiles_avail.erase(
+                    std::remove(bench_profiles_avail.begin(), bench_profiles_avail.end(), std::string("Default")),
+                    bench_profiles_avail.end());
+                if (bench_profiles_avail.empty()) {
+                    ImGui::SameLine(0.0f, 12.0f * s);
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("None saved yet."));
+                } else {
+                    float pcx = 20.0f * s + 132.0f * s;
+                    int shown = 0;
+                    for (const auto& pn : bench_profiles_avail) {
+                        if (shown >= 6) break;
+                        ++shown;
+                        const bool on = std::find(bench_matrix_profiles.begin(), bench_matrix_profiles.end(), pn) != bench_matrix_profiles.end();
+                        ImGui::SetCursorPos(ImVec2(pcx, 170.0f * s));
+                        bool v = on;
+                        std::string lbl = pn;
+                        if (ImGui::Checkbox(lbl.c_str(), &v)) bench_toggle_list(bench_matrix_profiles, pn, v);
+                        pcx += ImGui::CalcTextSize(pn.c_str()).x + 40.0f * s + 26.0f * s;
+                    }
+                }
+
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 206.0f * s));
+                ImGui::BeginDisabled(!is_compat || is_running || cfg.runner_path.empty() || cfg.package_dir.empty());
+                if (DrawGhostPillButton("bench_start", Tr("Start Benchmark"), ImVec2(196.0f * s, 36.0f * s), true, s, fonts.small)) {
+                    lilith::BenchmarkOptions bo;
+                    bo.warmup_s = bench_warmup_s;
+                    bo.measure_s = bench_measure_s;
+                    bo.rounds = bench_rounds;
+                    static const char* kStress[] = {"none", "traffic", "crowd", "both"};
+                    bo.stress = kStress[std::clamp(bench_stress_idx, 0, 3)];
+                    bo.keep_frame_limit = bench_keep_limit;
+                    bo.visual_quality_enabled = bench_visual_enabled;
+                    bo.visual_quality = static_cast<double>(bench_visual_quality);
+                    const auto variants = lilith::BuildBenchmarkVariants(cfg, bench_matrix_profiles, bench_matrix_presets, cfg.data_root);
+                    std::vector<std::string> specs;
+                    for (const auto& v : variants) specs.push_back(v.spec);
+                    const std::filesystem::path out = std::filesystem::path(cfg.data_root) / "benchmarks" / "_live";
+                    std::error_code oec;
+                    std::filesystem::remove_all(out, oec);
+                    std::filesystem::create_directories(out, oec);
+                    bench_out_dir = out.string();
+                    const lilith::StageCommand bcmd = lilith::BuildBenchmarkCommand(cfg, bo, out, specs);
+                    const std::filesystem::path blogs = std::filesystem::path(cfg.data_root) / "logs";
+                    const lilith::EnvBuildResult benv = lilith::BuildChildEnvironment(cfg, lilith::CaptureProcessEnvironment(), blogs);
+                    std::string berr;
+                    if (child_runner.Start(bcmd, benv, blogs, log_buffer, false, berr)) {
+                        active_run_is_play = false;
+                        progress_label = "Running benchmark...";
+                        progress_fraction = 0.05f;
+                        bench_progress = lilith::BenchProgress{};
+                        bench_report = lilith::BenchmarkReport{};
+                        bench_frame_ms.clear();
+                        bench_saved_dir.clear();
+                        bench_error.clear();
+                        bench_started_ms = SDL_GetTicks();
+                        const Uint64 per_round_ms = static_cast<Uint64>(bench_warmup_s + bench_measure_s + 10) * 1000ULL;
+                        bench_estimate_ms = per_round_ms * static_cast<Uint64>((std::max)(std::size_t(1), variants.size())) * static_cast<Uint64>(bench_rounds);
+                    } else {
+                        bench_error = berr;
+                        log_buffer.Push(lilith::LogSignal::kFail, "benchmark", berr);
+                    }
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine(0.0f, 10.0f * s);
+                if (bench_running) {
+                    if (DrawGhostPillButton("bench_stop", Tr("Stop"), ImVec2(120.0f * s, 36.0f * s), false, s, fonts.small)) {
+                        child_runner.RequestStop(2000);
+                    }
+                }
+                ImGui::SameLine(0.0f, 18.0f * s);
+                if (bench_running) {
+                    const Uint64 elapsed_ms = SDL_GetTicks() - bench_started_ms;
+                    const float bf = bench_estimate_ms > 0 ? std::min(0.99f, static_cast<float>(elapsed_ms) / static_cast<float>(bench_estimate_ms)) : 0.1f;
+                    ImGui::PushStyleColor(ImGuiCol_FrameBg, Rgba(0x09090DFFU));
+                    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, Rgba(kColCrimsonHot));
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f * s);
+                    ImGui::ProgressBar(bench_progress.total > 0 ? static_cast<float>(bench_progress.done) / static_cast<float>(bench_progress.total) : bf,
+                                       ImVec2(220.0f * s, 10.0f * s), "");
+                    ImGui::PopStyleVar();
+                    ImGui::PopStyleColor(2);
+                    ImGui::SameLine(0.0f, 12.0f * s);
+                    std::string bstat;
+                    if (bench_progress.total > 0) {
+                        bstat = "[" + std::to_string(bench_progress.done) + "/" + std::to_string(bench_progress.total) + "] " +
+                                bench_progress.label + (bench_progress.round > 0 ? " r" + std::to_string(bench_progress.round) : "");
+                    } else {
+                        bstat = std::string(Tr("Starting...")) + " " + std::to_string(elapsed_ms / 1000ULL) + "s";
+                    }
+                    ImGui::TextColored(Rgba(kColInfo), "%s", bstat.c_str());
+                } else if (!progress_label.empty() && progress_label.rfind("Benchmark", 0) == 0) {
+                    ImGui::TextColored(Rgba(progress_label == "Benchmark complete" ? kColOk : (progress_label == "Benchmark failed" ? kColFail : kColTextMuted)),
+                                       "%s", progress_label.c_str());
+                }
+                if (!bench_error.empty()) {
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 228.0f * s));
+                    ImGui::TextColored(Rgba(kColFail), "%s", bench_error.c_str());
+                } else if (cfg.runner_path.empty() || cfg.package_dir.empty()) {
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 228.0f * s));
+                    ImGui::TextColored(Rgba(kColWarn), "%s", Tr("Set the runner path and game folder before benchmarking."));
+                }
+                ImGui::PopFont();
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
+                ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
+
+                // --- Results card ---------------------------------------------------
+                if (bench_report.parsed && !bench_report.runs.empty()) {
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
+                    ImGui::BeginChild("bench_results_card", ImVec2(bw, 470.0f * s), ImGuiChildFlags_Borders);
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 14.0f * s));
+                    ImGui::PushFont(fonts.title);
+                    ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Results"));
+                    ImGui::PopFont();
+                    ImGui::PushFont(fonts.small);
+                    ImGui::SameLine(bw - 600.0f * s);
+                    if (DrawGhostPillButton("bench_exp_json", Tr("Export JSON"), ImVec2(132.0f * s, 32.0f * s), false, s, fonts.small)) {
+                        static const SDL_DialogFileFilter jf[] = {{"JSON", "json"}, {"All files", "*"}};
+                        SDL_ShowSaveFileDialog(OnFolderDialogResult, &bench_export_json_dialog, window, jf, 2,
+                                               (std::filesystem::path(bench_out_dir) / "benchmark.json").string().c_str());
+                    }
+                    ImGui::SameLine(0.0f, 8.0f * s);
+                    if (DrawGhostPillButton("bench_exp_csv", Tr("Export CSV"), ImVec2(128.0f * s, 32.0f * s), false, s, fonts.small)) {
+                        static const SDL_DialogFileFilter cf[] = {{"CSV", "csv"}, {"All files", "*"}};
+                        SDL_ShowSaveFileDialog(OnFolderDialogResult, &bench_export_csv_dialog, window, cf, 2,
+                                               (std::filesystem::path(bench_out_dir) / "benchmark.csv").string().c_str());
+                    }
+                    ImGui::SameLine(0.0f, 8.0f * s);
+                    if (DrawGhostPillButton("bench_open_out", Tr("Open Folder"), ImVec2(126.0f * s, 32.0f * s), false, s, fonts.small)) {
+                        if (!bench_saved_dir.empty()) OpenDirectoryInExplorer(bench_saved_dir);
+                        else if (!bench_out_dir.empty()) OpenDirectoryInExplorer(bench_out_dir);
+                    }
+
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 50.0f * s));
+                    std::string prov = bench_report.runtime_version + " (" + bench_report.runtime_commit + ")  |  " +
+                                       bench_report.gpu + " / " + bench_report.driver + "  |  " +
+                                       (bench_report.resolution.empty() ? std::string(Tr("resolution default")) : bench_report.resolution) + "  |  " +
+                                       Tr("upscaler") + ": " + bench_report.upscaler + "  |  " + Tr("frame gen") + ": " +
+                                       bench_report.frame_generation + "  |  " + Tr("stress") + ": " + bench_report.stress +
+                                       (bench_report.keep_frame_limit ? "  |  frame limit kept" : "  |  frame limit off");
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s", prov.c_str());
+
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 82.0f * s));
+                    const float tbl_w = bw - 40.0f * s;
+                    if (ImGui::BeginTable("bench_tbl", 13,
+                                          ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp,
+                                          ImVec2(tbl_w, 200.0f * s))) {
+                        const char* cols[] = {"#", "Run", "Score", "Avg FPS", "1% low", "Eff FPS", "Jitter ms", "P95 ms", "Hitches",
+                                              "Max ms", "CPU/GPU ms", "VRAM MB", "Status"};
+                        for (const char* c : cols) ImGui::TableSetupColumn(c);
+                        ImGui::TableHeadersRow();
+                        for (std::size_t i = 0; i < bench_report.runs.size(); ++i) {
+                            const auto& r = bench_report.runs[i];
+                            ImGui::TableNextRow();
+                            ImGui::TableNextColumn();
+                            const bool selected = static_cast<int>(i) == bench_selected_run;
+                            if (ImGui::Selectable(std::to_string(r.rank).c_str(), selected, ImGuiSelectableFlags_SpanAllColumns)) {
+                                bench_selected_run = static_cast<int>(i);
+                                bench_frame_ms = lilith::ParseBenchFrameIntervalsMs(
+                                    std::filesystem::path(bench_out_dir) / (r.FileStem() + ".bench"));
+                            }
+                            ImGui::TableNextColumn();
+                            const bool best_pacing = !bench_report.best_pacing_run.empty() && r.label == bench_report.best_pacing_run;
+                            ImGui::TextColored(Rgba(best_pacing ? kColOk : (r.valid ? kColWhite : kColTextMuted)), "%s%s",
+                                               r.label.c_str(), best_pacing ? " *" : "");
+                            ImGui::TableNextColumn();
+                            ImGui::TextColored(Rgba(r.valid ? kColWhite : kColTextMuted), "%.1f", r.score);
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%.1f", r.effective_fps > 0.0 ? r.effective_fps : r.avg_fps);
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%.1f", r.effective_low_1pct_fps > 0.0 ? r.effective_low_1pct_fps : r.low_1pct_fps);
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%.1f", r.avg_fps);
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%.2f", r.jitter_ms);
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%.2f", r.p95_delta_ms);
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%lld", static_cast<long long>(r.hitch_count));
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%.1f", r.max_frame_ms);
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%.1f / %.1f", r.cpu_ms_avg, r.gpu_ms_avg);
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%.0f", r.peak_vram_mb);
+                            ImGui::TableNextColumn();
+                            if (r.valid) {
+                                ImGui::TextColored(Rgba(kColOk), "%s", Tr("valid"));
+                            } else {
+                                std::string reasons;
+                                for (std::size_t k = 0; k < r.invalid_reasons.size(); ++k) {
+                                    if (k > 0) reasons += ", ";
+                                    reasons += r.invalid_reasons[k];
+                                }
+                                ImGui::TextColored(Rgba(kColFail), "%s: %s", Tr("invalid"), reasons.c_str());
+                            }
+                        }
+                        ImGui::EndTable();
+                    }
+
+                    // Frame-time graph for the selected run.
+                    const auto& sel_run = bench_report.runs[static_cast<std::size_t>(std::clamp(bench_selected_run, 0, static_cast<int>(bench_report.runs.size()) - 1))];
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 300.0f * s));
+                    ImGui::TextColored(Rgba(kColTextSub), "%s: %s  (%d %s, %s)", Tr("Frame times"), sel_run.label.c_str(),
+                                       static_cast<int>(sel_run.frames), Tr("frames"),
+                                       sel_run.has_visual_quality ? (std::string("VQ ") + bench_fmt1(sel_run.visual_quality)).c_str() : Tr("VQ n/a"));
+                    const ImVec2 g0 = ImGui::GetCursorScreenPos();
+                    const float gw = tbl_w;
+                    const float gh = 132.0f * s;
+                    ImDrawList* gdl = ImGui::GetWindowDrawList();
+                    gdl->AddRectFilled(g0, ImVec2(g0.x + gw, g0.y + gh), Col(0x09090DFFU, 0.94f), 8.0f * s);
+                    if (bench_frame_ms.empty()) {
+                        ImGui::SetCursorScreenPos(ImVec2(g0.x + 14.0f * s, g0.y + gh * 0.5f - 8.0f * s));
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("No frame-time record for this run."));
+                    } else {
+                        std::size_t max_pts = static_cast<std::size_t>(gw / (2.0f * s));
+                        if (max_pts < 60) max_pts = 60;
+                        std::vector<double> pts;
+                        pts.reserve(max_pts);
+                        const std::size_t n = bench_frame_ms.size();
+                        if (n <= max_pts) {
+                            pts = bench_frame_ms;
+                        } else {
+                            const double bucket = static_cast<double>(n) / static_cast<double>(max_pts);
+                            for (std::size_t b = 0; b < max_pts; ++b) {
+                                const std::size_t a = static_cast<std::size_t>(b * bucket);
+                                std::size_t e = static_cast<std::size_t>((b + 1) * bucket);
+                                if (e <= a) e = a + 1;
+                                if (e > n) e = n;
+                                double peak = 0.0;
+                                for (std::size_t k = a; k < e; ++k) peak = (std::max)(peak, bench_frame_ms[k]);
+                                pts.push_back(peak);
+                            }
+                        }
+                        double max_ms = 1.0;
+                        std::vector<double> sorted_ms = bench_frame_ms;
+                        std::sort(sorted_ms.begin(), sorted_ms.end());
+                        if (!sorted_ms.empty()) {
+                            max_ms = sorted_ms[std::min(sorted_ms.size() - 1, sorted_ms.size() * 995 / 1000)];
+                        }
+                        if (max_ms < 16.7) max_ms = 16.7;
+                        max_ms *= 1.15;
+                        auto line_y = [&](double ms) {
+                            return g0.y + gh - 8.0f * s - static_cast<float>(ms / max_ms) * (gh - 16.0f * s);
+                        };
+                        if (max_ms > 16.7) gdl->AddLine(ImVec2(g0.x, line_y(16.7)), ImVec2(g0.x + gw, line_y(16.7)), Col(kColOk, 0.35f), 1.0f);
+                        if (max_ms > 33.3) gdl->AddLine(ImVec2(g0.x, line_y(33.3)), ImVec2(g0.x + gw, line_y(33.3)), Col(kColWarn, 0.35f), 1.0f);
+                        const float step = gw / static_cast<float>(pts.size());
+                        for (std::size_t k = 0; k < pts.size(); ++k) {
+                            const float x = g0.x + static_cast<float>(k) * step;
+                            const float y = line_y((std::min)(pts[k], max_ms));
+                            gdl->AddRectFilled(ImVec2(x, y), ImVec2(x + (std::max)(step, 1.5f * s), g0.y + gh - 4.0f * s), Col(kColCrimsonHot, 0.55f));
+                        }
+                        gdl->AddText(ImVec2(g0.x + 10.0f * s, g0.y + 6.0f * s), Col(kColTextMuted), ("16.7 ms green / 33.3 ms amber, y max " + bench_fmt1(max_ms) + " ms (p99.5)").c_str());
+                    }
+                    ImGui::SetCursorScreenPos(ImVec2(g0.x, g0.y + gh + 10.0f * s));
+
+                    // Side-by-side compare of two runs.
+                    if (bench_report.runs.size() >= 2) {
+                        auto run_name = [&](int idx) -> std::string {
+                            const auto& rr = bench_report.runs[static_cast<std::size_t>(std::clamp(idx, 0, static_cast<int>(bench_report.runs.size()) - 1))];
+                            return rr.label + " r" + std::to_string(rr.round);
+                        };
+                        ImGui::TextColored(Rgba(kColTextSub), "%s", Tr("Compare"));
+                        ImGui::SameLine(0.0f, 10.0f * s);
+                        ImGui::SetNextItemWidth(220.0f * s);
+                        if (ImGui::BeginCombo("##bench_cmp_a", run_name(bench_compare_a).c_str())) {
+                            for (int i = 0; i < static_cast<int>(bench_report.runs.size()); ++i) {
+                                if (ImGui::Selectable(run_name(i).c_str(), bench_compare_a == i)) bench_compare_a = i;
+                            }
+                            ImGui::EndCombo();
+                        }
+                        ImGui::SameLine(0.0f, 8.0f * s);
+                        ImGui::SetNextItemWidth(220.0f * s);
+                        if (ImGui::BeginCombo("##bench_cmp_b", run_name(bench_compare_b).c_str())) {
+                            for (int i = 0; i < static_cast<int>(bench_report.runs.size()); ++i) {
+                                if (ImGui::Selectable(run_name(i).c_str(), bench_compare_b == i)) bench_compare_b = i;
+                            }
+                            ImGui::EndCombo();
+                        }
+                        const auto& ca = bench_report.runs[static_cast<std::size_t>(std::clamp(bench_compare_a, 0, static_cast<int>(bench_report.runs.size()) - 1))];
+                        const auto& cb = bench_report.runs[static_cast<std::size_t>(std::clamp(bench_compare_b, 0, static_cast<int>(bench_report.runs.size()) - 1))];
+                        ImGui::SameLine(0.0f, 16.0f * s);
+                        ImGui::TextColored(Rgba(kColTextMuted), "Score %.1f vs %.1f | Avg %.1f vs %.1f | 1%% low %.1f vs %.1f | Jitter %.2f vs %.2f | P95 %.2f vs %.2f",
+                                           ca.score, cb.score, ca.avg_fps, cb.avg_fps, ca.low_1pct_fps, cb.low_1pct_fps,
+                                           ca.jitter_ms, cb.jitter_ms, ca.p95_delta_ms, cb.p95_delta_ms);
+                    }
+                    ImGui::PopFont();
+                    ImGui::EndChild();
+                    ImGui::PopStyleColor();
+                    ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
+                }
+
+                // --- History card ---------------------------------------------------
+                if (!bench_history_loaded) {
+                    bench_history = lilith::ListBenchmarkHistory(cfg.data_root);
+                    bench_history_loaded = true;
+                }
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x14141CFFU, 0.90f));
+                ImGui::BeginChild("bench_history_card", ImVec2(bw, bench_history.empty() ? 104.0f * s : 224.0f * s), ImGuiChildFlags_Borders);
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 14.0f * s));
+                ImGui::PushFont(fonts.title);
+                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("History"));
+                ImGui::PopFont();
+                ImGui::PushFont(fonts.small);
+                ImGui::SetCursorPos(ImVec2(20.0f * s, 48.0f * s));
+                if (bench_history.empty()) {
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("No saved benchmark runs yet."));
+                } else {
+                    for (std::size_t i = 0; i < bench_history.size() && i < 7; ++i) {
+                        const auto& he = bench_history[i];
+                        ImGui::TextColored(Rgba(kColTextSub), "%s   %s   %s: %.1f   %s: %.1f   (%d/%d %s)", he.folder.c_str(), he.gpu.c_str(),
+                                           Tr("best"), he.best_score, Tr("top FPS"), he.best_fps, he.valid_runs, he.runs, Tr("valid"));
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("%s", he.best_label.c_str());
+                        }
+                        if (i + 1 < bench_history.size() && i + 1 < 7) {
+                            const float hy = ImGui::GetCursorPosY();
+                            ImGui::SetCursorPos(ImVec2(20.0f * s, hy));
+                            DrawHairlineDivider(bw - 40.0f * s, s);
+                        }
+                    }
+                }
+                ImGui::PopFont();
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
+
+                ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
+                ImGui::EndChild();
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor();
             } else {
                 // Shaders tab (TopTab::kTools): preparation progress, cache breakdown,
                 // decoded-texture cache check, and an inline live log tail.

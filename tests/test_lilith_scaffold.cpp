@@ -28,6 +28,7 @@
 #include "lilith_multiplayer.hpp"
 #include "lilith_preflight.hpp"
 #include "lilith_shaders.hpp"
+#include "lilith_benchmark.hpp"
 #include "lilith_runner.hpp"
 #include "lilith_scaffold.hpp"
 #include "sx_check.h"
@@ -1815,6 +1816,150 @@ int main() {
         check = lilith::CheckDecodedTextureCache(ds_dir);
         SX_REQUIRE(check.state == lilith::DstorageState::kIncompatible);
         std::filesystem::remove_all(sh_tmp, sec);
+    }
+
+    // #5 Benchmark command, report parsing, progress, frames, history.
+    {
+        lilith::BenchProgress bp;
+        SX_REQUIRE(!bp.FeedLine("random"));
+        SX_REQUIRE(bp.FeedLine("[2/4] my preset round 2: warmup 5s, measure 30s, frame limit off"));
+        SX_REQUIRE(bp.saw_line && bp.done == 2 && bp.total == 4);
+        SX_REQUIRE(bp.label == "my preset" && bp.round == 2);
+        SX_REQUIRE(!bp.FeedLine("[x/4] bad"));
+        SX_REQUIRE(bp.done == 2);
+
+        lilith::LauncherConfig bcfg;
+        bcfg.runner_path = "C:\\tools\\bwcompat.exe";
+        bcfg.package_dir = "C:\\game dir";
+        bcfg.compat_upscaler = "dlss";
+        bcfg.compat_frame_generator = "off";
+        bcfg.compat_resolution = "1920x1080";
+        bcfg.data_root = "C:\\data";
+        lilith::BenchmarkOptions bo;
+        bo.warmup_s = 3;
+        bo.measure_s = 10;
+        bo.rounds = 2;
+        bo.keep_frame_limit = true;
+        bo.stress = "traffic";
+        bo.visual_quality_enabled = true;
+        bo.visual_quality = 82.5;
+        std::vector<std::string> specs = {"current", "profile + quality:BWCOMPAT_FRAME_CAP=60"};
+        const auto bcmd = lilith::BuildBenchmarkCommand(bcfg, bo, "C:\\out", specs);
+        auto has_arg_pair = [](const lilith::StageCommand& c, const std::string& a, const std::string& b) {
+            for (std::size_t i = 0; i + 1 < c.args.size(); ++i) {
+                if (c.args[i] == a && c.args[i + 1] == b) return true;
+            }
+            return false;
+        };
+        SX_REQUIRE(bcmd.executable == "C:\\tools\\bwcompat.exe");
+        SX_REQUIRE(!bcmd.args.empty() && bcmd.args[0] == "benchmark");
+        SX_REQUIRE(has_arg_pair(bcmd, "--warmup", "3"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--measure", "10"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--rounds", "2"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--out", "C:\\out"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--game", "C:\\game dir"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--stress", "traffic"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--visual-quality", "82.5"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--upscaler", "dlss"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--resolution", "1920x1080"));
+        SX_REQUIRE(has_arg_pair(bcmd, "--variant", specs[1]));
+        bool found_keep = false;
+        for (const auto& a : bcmd.args) found_keep = found_keep || a == "--keep-frame-limit";
+        SX_REQUIRE(found_keep);
+        SX_REQUIRE(bcmd.command_line.find("\"C:\\game dir\"") != std::string::npos);
+
+        const std::string sample_json = R"({
+          "schema": "bwcompat.benchmark.v1",
+          "provenance": {"runtime_version": "0.2.0", "runtime_commit": "abc1234", "exporter_version": "0.2.0",
+            "gpu": "Test GPU", "driver": "1.2.3", "resolution": {"width": 1920, "height": 1080},
+            "upscaler": "dlss", "frame_generation": "off", "stress": "none", "keep_frame_limit": false,
+            "settings": [{"key": "frame_cap", "value": "60", "class": "interval"}]},
+          "summary": {"visual_quality_measured": false,
+            "best_effective_fps": {"run": "quality", "value": 61.5},
+            "best_effective_low_1pct": {"run": "quality", "value": 48.2},
+            "best_pacing_jitter_ms": {"run": "balanced", "value": 0.9},
+            "best_pacing_run": "balanced"},
+          "runs": [
+            {"label": "balanced", "round": 1, "rank": 2, "score": 74.5, "valid": true, "invalid_reasons": [],
+             "visual_quality": null,
+             "metrics": {"avg_fps": 58.0, "low_1pct_fps": 44.0, "effective_fps": 58.0, "effective_low_1pct_fps": 44.0,
+               "jitter_ms": 0.9, "p95_delta_ms": 6.5, "hitch_count": 4, "max_frame_ms": 42.0, "generated_frames": 0,
+               "cpu_ms_avg": 3.2, "gpu_ms_avg": 12.4, "peak_vram_mb": 7800.5, "frames": 1740, "displayed_frames": 1740}},
+            {"label": "quality", "round": 1, "rank": 1, "score": 88.1, "valid": true, "invalid_reasons": [],
+             "visual_quality": 92.0,
+             "metrics": {"avg_fps": 61.5, "low_1pct_fps": 48.2, "effective_fps": 61.5, "effective_low_1pct_fps": 48.2,
+               "jitter_ms": 1.4, "p95_delta_ms": 9.1, "hitch_count": 2, "max_frame_ms": 71.0, "generated_frames": 0,
+               "cpu_ms_avg": 3.1, "gpu_ms_avg": 13.0, "peak_vram_mb": 8100.0, "frames": 1845, "displayed_frames": 1845}},
+            {"label": "capped", "round": 1, "rank": 3, "score": 0.0, "valid": false, "invalid_reasons": ["focus_lost_or_alt_tab"],
+             "visual_quality": null,
+             "metrics": {"avg_fps": 30.0, "low_1pct_fps": 20.0, "effective_fps": 30.0, "effective_low_1pct_fps": 20.0,
+               "jitter_ms": 5.0, "p95_delta_ms": 20.0, "hitch_count": 12, "max_frame_ms": 250.0, "generated_frames": 0,
+               "cpu_ms_avg": 4.0, "gpu_ms_avg": 20.0, "peak_vram_mb": 7000.0, "frames": 900, "displayed_frames": 900}}
+          ]
+        })";
+        lilith::BenchmarkReport rep;
+        SX_REQUIRE(lilith::ParseBenchmarkJson(sample_json, rep));
+        SX_REQUIRE(rep.parsed);
+        SX_REQUIRE(rep.schema == "bwcompat.benchmark.v1");
+        SX_REQUIRE(rep.gpu == "Test GPU" && rep.runtime_commit == "abc1234");
+        SX_REQUIRE(rep.resolution == "1920x1080");
+        SX_REQUIRE(!rep.visual_quality_measured);
+        SX_REQUIRE(rep.best_fps_run == "quality" && std::fabs(rep.best_fps - 61.5) < 1e-9);
+        SX_REQUIRE(rep.best_pacing_run == "balanced");
+        SX_REQUIRE(rep.runs.size() == 3);
+        SX_REQUIRE(rep.runs[0].FileStem() == "balanced-r1");
+        SX_REQUIRE(rep.runs[1].has_visual_quality && std::fabs(rep.runs[1].visual_quality - 92.0) < 1e-9);
+        SX_REQUIRE(rep.runs[1].hitch_count == 2 && rep.runs[1].frames == 1845);
+        SX_REQUIRE(std::fabs(rep.runs[1].peak_vram_mb - 8100.0) < 1e-9);
+        SX_REQUIRE(!rep.runs[2].valid && rep.runs[2].invalid_reasons.size() == 1);
+        SX_REQUIRE(!rep.runs[2].invalid_reasons[0].empty());
+        lilith::BenchmarkReport badrep;
+        SX_REQUIRE(!lilith::ParseBenchmarkJson("{\"schema\":\"other\"}", badrep));
+        SX_REQUIRE(!badrep.error.empty());
+
+        const std::filesystem::path bench_tmp = std::filesystem::temp_directory_path() / "lilith-test-bench-5";
+        std::error_code bec;
+        std::filesystem::remove_all(bench_tmp, bec);
+        std::filesystem::create_directories(bench_tmp / "out", bec);
+        {
+            std::ofstream f(bench_tmp / "out" / "sample-r1.bench");
+            f << "version=0.2.0\nframes=3\nintervals_us=16667,33334,8000\n";
+        }
+        const auto frames = lilith::ParseBenchFrameIntervalsMs(bench_tmp / "out" / "sample-r1.bench");
+        SX_REQUIRE(frames.size() == 3);
+        SX_REQUIRE(std::fabs(frames[0] - 16.667) < 0.01);
+        SX_REQUIRE(std::fabs(frames[1] - 33.334) < 0.01);
+        SX_REQUIRE(std::fabs(frames[2] - 8.0) < 1e-6);
+        {
+            std::ofstream f(bench_tmp / "out" / "benchmark.json");
+            f << sample_json;
+            std::ofstream c(bench_tmp / "out" / "benchmark.csv");
+            c << "label,round\nbalanced,1\n";
+        }
+        std::filesystem::path saved_dir;
+        std::string save_err;
+        SX_REQUIRE(lilith::SaveBenchmarkHistory(bench_tmp, bench_tmp / "out", "20261230T000000Z", saved_dir, save_err));
+        SX_REQUIRE(save_err.empty());
+        SX_REQUIRE(std::filesystem::exists(saved_dir / "benchmark.json"));
+        SX_REQUIRE(std::filesystem::exists(saved_dir / "benchmark.csv"));
+        SX_REQUIRE(std::filesystem::exists(saved_dir / "sample-r1.bench"));
+        const auto hist = lilith::ListBenchmarkHistory(bench_tmp);
+        SX_REQUIRE(hist.size() == 1);
+        SX_REQUIRE(hist[0].runs == 3 && hist[0].valid_runs == 2);
+        SX_REQUIRE(std::fabs(hist[0].best_score - 88.1) < 1e-9);
+        SX_REQUIRE(hist[0].gpu == "Test GPU");
+
+        // Variant spec building with no saved profiles or presets yields the
+        // current-config baseline only.
+        const auto base_variants = lilith::BuildBenchmarkVariants(bcfg, {}, {}, bench_tmp);
+        SX_REQUIRE(base_variants.size() == 1 && base_variants[0].label == "current");
+        const auto preset_variants = lilith::BuildBenchmarkVariants(bcfg, {}, {"max-fps", "quality"}, bench_tmp);
+        SX_REQUIRE(preset_variants.size() == 3);
+        SX_REQUIRE(preset_variants[1].label == "max-fps");
+        SX_REQUIRE(preset_variants[1].spec.rfind("max-fps", 0) == 0);
+        SX_REQUIRE(preset_variants[2].label == "quality");
+
+        std::filesystem::remove_all(bench_tmp, bec);
     }
 
     std::cout << "[test_lilith_scaffold] PASSED (" << banner << ")\n";
