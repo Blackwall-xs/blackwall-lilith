@@ -966,12 +966,17 @@ void StartWarmup(
             ? std::filesystem::path()
             : (std::filesystem::path(cfg.cache_root) / "pipeline-book");
     const std::filesystem::path logs_dir = std::filesystem::path(cfg.data_root) / "logs";
-    const lilith::EnvBuildResult env_res =
+    lilith::EnvBuildResult env_res =
         lilith::BuildChildEnvironment(cfg, lilith::CaptureProcessEnvironment(), logs_dir);
+    env_res.env.emplace_back("BWCOMPAT_PREPARE_CONTROL", "1");
+    env_res.env.emplace_back("BWCOMPAT_PREPARE_QUIET", cfg.shader_quiet_background ? "1" : "0");
+    env_res.env.emplace_back("BWCOMPAT_PREPARE_THREADS", std::to_string(cfg.shader_thread_cap));
     const lilith::StageCommand cmd =
         lilith::BuildStageCommand(lilith::LaunchStage::kWarmup, cfg, book_dir, false, logs_dir);
     std::string spawn_err;
-    if (child_runner.Start(cmd, env_res, logs_dir, log_buffer, false, spawn_err)) {
+    if (child_runner.Start(cmd, env_res, logs_dir, log_buffer, false, spawn_err, true)) {
+        child_runner.SendStdinLine(lilith::FormatShaderThreadsCommand(cfg.shader_thread_cap));
+        child_runner.SendStdinLine(lilith::FormatShaderQuietCommand(cfg.shader_quiet_background));
         active_run_is_play = false;
         progress_fraction = 0.22f;
         progress_label = "Preparing shaders...";
@@ -1735,6 +1740,8 @@ int main(int argc, char** argv) {
     int edit_gpu_idx = (cfg.gpu_backend == "vulkan") ? 1 : 0;
     int edit_frame_cap = cfg.frame_cap;
     int edit_pipeline_workers = cfg.pipeline_workers;
+    int edit_shader_cap = cfg.shader_thread_cap;
+    bool edit_shader_quiet = cfg.shader_quiet_background;
     char edit_save_root[512] = {};
     std::snprintf(edit_save_root, sizeof(edit_save_root), "%s", cfg.save_root.c_str());
 
@@ -1890,6 +1897,8 @@ int main(int argc, char** argv) {
         edit_gpu_idx = (cfg.gpu_backend == "vulkan") ? 1 : 0;
         edit_frame_cap = cfg.frame_cap;
         edit_pipeline_workers = cfg.pipeline_workers;
+        edit_shader_cap = cfg.shader_thread_cap;
+        edit_shader_quiet = cfg.shader_quiet_background;
         std::snprintf(edit_save_root, sizeof(edit_save_root), "%s", cfg.save_root.c_str());
         edit_res_idx = index_of(kResVals, 7, cfg.compat_resolution);
         edit_disp_idx = index_of(kDispVals, 3, cfg.compat_display_mode);
@@ -2048,6 +2057,8 @@ int main(int argc, char** argv) {
         cand.compat_mods_dir = edit_mods_dir;
         cand.frame_cap = std::clamp(edit_frame_cap, -1, 1000);
         cand.pipeline_workers = std::clamp(edit_pipeline_workers, 0, 128);
+        cand.shader_thread_cap = std::clamp(edit_shader_cap, 0, 64);
+        cand.shader_quiet_background = edit_shader_quiet;
         cand.save_root = edit_save_root;
 
         cand.compat_resolution = kResVals[std::clamp(edit_res_idx, 0, 6)];
@@ -3471,9 +3482,23 @@ int main(int argc, char** argv) {
             const std::string screen_summary = is_compat
                 ? (cfg.compat_resolution == "auto" ? std::string(Tr("Auto")) : cfg.compat_resolution)
                 : std::string(Tr("Auto"));
-            const std::string shader_summary = (cached_shader_count > 0)
-                ? (std::string(Tr("Prepared")) + " (" + std::to_string(cached_shader_count) + (cached_shader_count >= 500 ? "+" : "") + ")")
-                : std::string(Tr("Not checked"));
+            const lilith::PrepareProgress play_pp = child_runner.PrepareProgressCopy();
+            const lilith::ShaderPrepState play_sh_state = lilith::DeriveShaderPrepState(play_pp);
+            std::string shader_summary;
+            if (play_sh_state == lilith::ShaderPrepState::kReady) {
+                shader_summary = std::string(Tr("Ready"));
+                if (cached_shader_count > 0) {
+                    shader_summary += " (" + std::to_string(cached_shader_count) + (cached_shader_count >= 500 ? "+" : "") + ")";
+                }
+            } else if (play_sh_state == lilith::ShaderPrepState::kWaiting) {
+                shader_summary = std::string(Tr("Waiting"));
+                if (play_pp.saw_check) {
+                    shader_summary += " (" + std::to_string(play_pp.ready_count) + "/" +
+                                      std::to_string(play_pp.ready_count + play_pp.waiting_count) + ")";
+                }
+            } else {
+                shader_summary = std::string(Tr("Not checked"));
+            }
             std::string vram_summary = gpu_vram.empty() ? std::string(Tr("Detecting...")) : gpu_vram;
             if (is_compat) {
                 const double est = lilith::EstimateCompatVramGib(cfg);
@@ -4348,6 +4373,8 @@ int main(int argc, char** argv) {
                 }
                 if (show_all_search || settings_sub == SettingsSubTab::kAdvanced) {
                     int_row("##s_pw", "Pipeline workers", "0 chooses an automatic thread count.", edit_pipeline_workers, 0, 128);
+                    int_row("##s_stcap", "Shader warm-up threads", "Worker thread cap for prepare-shaders; 0 uses every CPU.", edit_shader_cap, 0, 64);
+                    toggle_row("s_squiet", "Quiet background warm-up", "Idle priority with EcoQoS power throttling while shaders prepare.", edit_shader_quiet, "None", "None");
                     if (is_compat) {
                         seg_row("s_prep", "Shader preparation", "Offline preparation depth (prepare-shaders --prepare-mode).", kPrepModeLabels, 3, edit_prep_mode_idx, 280.0f, "Low", "None");
                         slider_row("##s_subw", "Rendering threads", "0 auto; CPU threads preparing frames (BWCOMPAT_SUBRENDER_WORKERS).", edit_subrender, 0, 8, edit_subrender == 0 ? "Auto" : "%d");
@@ -6967,6 +6994,16 @@ int main(int argc, char** argv) {
                     if (!pp.cache_dir.empty() && sh_timing.empty()) sh_timing = pp.cache_dir;
                     ImGui::TextColored(Rgba(kColTextMuted), "%s", sh_timing.c_str());
                 }
+                if (pp.saw_check) {
+                    ImGui::SetCursorPos(ImVec2(20.0f * s, 170.0f * s));
+                    const char* sh_state_lbl = lilith::DeriveShaderPrepState(pp) == lilith::ShaderPrepState::kReady
+                                                   ? Tr("ready")
+                                                   : Tr("waiting");
+                    ImGui::TextColored(Rgba(kColTextSub), "%s: %s   %s %llu   %s %llu   %s %llu", Tr("Shaders"), sh_state_lbl,
+                                       Tr("ready"), static_cast<unsigned long long>(pp.ready_count),
+                                       Tr("waiting"), static_cast<unsigned long long>(pp.waiting_count),
+                                       Tr("ahead"), static_cast<unsigned long long>(pp.ahead_count));
+                }
 
                 // Buttons row.
                 ImGui::SetCursorPos(ImVec2(20.0f * s, 190.0f * s));
@@ -7452,6 +7489,22 @@ int main(int argc, char** argv) {
             fdl->AddRect(t0, ImVec2(t0.x + tw, t0.y + th), Col(toast_col, 0.72f), th * 0.5f, 0, 1.0f);
             fdl->AddText(ImVec2(t0.x + 16.0f * s, t0.y + 8.0f * s), Col(toast_col), toast_text.c_str());
             ImGui::PopFont();
+        }
+
+        // Shader warm-up controls apply live while the helper is running (#7).
+        if (is_running && !active_run_is_play) {
+            if (edit_shader_cap != cfg.shader_thread_cap || edit_shader_quiet != cfg.shader_quiet_background) {
+                lilith::LauncherConfig cand = cfg;
+                cand.shader_thread_cap = std::clamp(edit_shader_cap, 0, 64);
+                cand.shader_quiet_background = edit_shader_quiet;
+                std::vector<std::string> errs;
+                if (lilith::SaveConfigToFile(config_path, cand, val_opts, errs)) {
+                    cfg.shader_thread_cap = cand.shader_thread_cap;
+                    cfg.shader_quiet_background = cand.shader_quiet_background;
+                    child_runner.SendStdinLine(lilith::FormatShaderThreadsCommand(cfg.shader_thread_cap));
+                    child_runner.SendStdinLine(lilith::FormatShaderQuietCommand(cfg.shader_quiet_background));
+                }
+            }
         }
 
         // Settings auto-save: build the candidate config from the editors and

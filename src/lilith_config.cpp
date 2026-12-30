@@ -224,6 +224,8 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
         {"gpu_backend", ConfigFieldType::kEnum, "d3d12", 0, 0, "d3d12,vulkan", "one of {d3d12, vulkan}"},
         {"frame_cap", ConfigFieldType::kInt, "-1", -1, 1000, nullptr, "integer in [-1, 1000]"},
         {"pipeline_workers", ConfigFieldType::kInt, "0", 0, 128, nullptr, "integer in [0, 128]"},
+        {"shader_thread_cap", ConfigFieldType::kInt, "0", 0, 64, nullptr, "integer in [0, 64]; 0 uses all CPUs"},
+        {"shader_quiet_background", ConfigFieldType::kBool, "true", 0, 1, nullptr, "boolean"},
         {"safe_mode", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
         {"auto_safe_mode_retry", ConfigFieldType::kBool, "true", 0, 1, nullptr, "boolean"},
         {"dred_enabled", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
@@ -631,6 +633,8 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
 
     read_clamped_int("frame_cap", -1, -1, 1000, cfg.frame_cap);
     read_clamped_int("pipeline_workers", 0, 0, 128, cfg.pipeline_workers);
+    read_clamped_int("shader_thread_cap", 0, 0, 64, cfg.shader_thread_cap);
+    read_bool("shader_quiet_background", true, cfg.shader_quiet_background);
     read_bool("safe_mode", false, cfg.safe_mode);
     read_bool("auto_safe_mode_retry", true, cfg.auto_safe_mode_retry);
     read_bool("dred_enabled", false, cfg.dred_enabled);
@@ -801,6 +805,8 @@ std::string SerializeConfig(const LauncherConfig& cfg) {
     obj.Set("gpu_backend", json::Value::MakeString(cfg.gpu_backend));
     obj.Set("frame_cap", json::Value::MakeInt(cfg.frame_cap));
     obj.Set("pipeline_workers", json::Value::MakeInt(cfg.pipeline_workers));
+    obj.Set("shader_thread_cap", json::Value::MakeInt(cfg.shader_thread_cap));
+    obj.Set("shader_quiet_background", json::Value::MakeBool(cfg.shader_quiet_background));
     obj.Set("safe_mode", json::Value::MakeBool(cfg.safe_mode));
     obj.Set("auto_safe_mode_retry", json::Value::MakeBool(cfg.auto_safe_mode_retry));
     obj.Set("dred_enabled", json::Value::MakeBool(cfg.dred_enabled));
@@ -977,6 +983,9 @@ bool ValidateConfigForSave(
     }
     if (cfg.pipeline_workers < 0 || cfg.pipeline_workers > 128) {
         errors_out.push_back("pipeline_workers out of range [0, 128]: " + std::to_string(cfg.pipeline_workers));
+    }
+    if (cfg.shader_thread_cap < 0 || cfg.shader_thread_cap > 64) {
+        errors_out.push_back("shader_thread_cap out of range [0, 64]: " + std::to_string(cfg.shader_thread_cap));
     }
 
     std::filesystem::path runner_dir;
@@ -1734,6 +1743,8 @@ constexpr RowMetaEntry kRowMetaTable[] = {
     {"s_rwin", false, 1},
     // Advanced
     {"##s_pw", true, 0},
+    {"##s_stcap", false, 0},
+    {"s_squiet", false, 1},
     {"s_prep", true, 0},
     {"##s_subw", true, 0},
     {"s_lazyp", true, 0},
