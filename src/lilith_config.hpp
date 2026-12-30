@@ -183,6 +183,7 @@ struct LauncherConfig {
     bool compat_auto_minimize = false;
     bool compat_remember_window = true;
     std::vector<std::pair<std::string, std::string>> compat_engine_overrides;
+    std::string preflight_dismissed;  // comma-separated dismissed pre-flight checklist ids
 
     // LC-1: Unknown keys preserved in memory and round-tripped on save.
     std::vector<std::pair<std::string, json::Value>> unknown_fields;
