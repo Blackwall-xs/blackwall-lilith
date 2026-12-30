@@ -1807,6 +1807,8 @@ int main() {
         SX_REQUIRE(bad.state == lilith::ToolUpdateState::kInvalidManifest);
 
         std::filesystem::remove_all(mods_tmp, mec);
+    }
+
     // #3 Prepare progress parsing, cache breakdown, decoded-texture check.
     {
         lilith::PrepareProgress pp;
