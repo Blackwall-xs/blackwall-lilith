@@ -39,6 +39,7 @@ add_library(lilith_core STATIC
     src/lilith_compat_ini.cpp
     src/lilith_multiplayer.cpp
     src/lilith_preflight.cpp
+    src/lilith_shaders.cpp
 )
 if(WIN32)
     target_link_libraries(lilith_core PUBLIC winhttp shell32 d3d12 dxgi)

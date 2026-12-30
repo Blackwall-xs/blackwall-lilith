@@ -27,6 +27,7 @@
 #include "lilith_json.hpp"
 #include "lilith_multiplayer.hpp"
 #include "lilith_preflight.hpp"
+#include "lilith_shaders.hpp"
 #include "lilith_runner.hpp"
 #include "lilith_scaffold.hpp"
 #include "sx_check.h"
@@ -1689,6 +1690,131 @@ int main() {
         const lilith::ConfigLoadResult preload = lilith::LoadConfigFromString(lilith::SerializeConfig(pcfg));
         SX_REQUIRE(preload.ok);
         SX_REQUIRE(preload.config.preflight_dismissed == two);
+    }
+
+    // #3 Prepare progress parsing, cache breakdown, decoded-texture check.
+    {
+        lilith::PrepareProgress pp;
+        SX_REQUIRE(!pp.FeedLine("random output line"));
+        SX_REQUIRE(pp.FeedLine("containers   scanning for shaders"));
+        SX_REQUIRE(pp.saw_scanning);
+        SX_REQUIRE(pp.FeedLine("PROGRESS 12/48"));
+        SX_REQUIRE(pp.saw_progress);
+        SX_REQUIRE(pp.done == 12 && pp.total == 48);
+        SX_REQUIRE(std::fabs(pp.Fraction() - 0.25) < 1e-9);
+        SX_REQUIRE(pp.FeedLine("prepared     40/48 shaders (10 cached, 30 newly translated, 12 pipelines, 8 skipped)"));
+        SX_REQUIRE(pp.saw_summary);
+        SX_REQUIRE(pp.done == 40 && pp.total == 48);
+        SX_REQUIRE(pp.cached == 10 && pp.translated == 30 && pp.pipelines == 12 && pp.skipped == 8);
+        SX_REQUIRE(!pp.stalled);
+        SX_REQUIRE(pp.FeedLine("stalled      no shader finished for 300 s, the graphics driver does not answer: 5 of 9 are kept"));
+        SX_REQUIRE(pp.stalled);
+        SX_REQUIRE(pp.FeedLine("timing       wall_ms=9000 scan_ms=10 dedup_ms=20 enqueue_ms=30 shader_worker_ms=7000 pipeline_worker_ms=1500 workers=8 mode=Full history_ms=40"));
+        SX_REQUIRE(pp.wall_ms == 9000 && pp.shader_worker_ms == 7000 && pp.pipeline_worker_ms == 1500);
+        SX_REQUIRE(pp.FeedLine("cache_dir    C:\\cache\\compat"));
+        SX_REQUIRE(pp.saw_cache_dir && pp.cache_dir == "C:\\cache\\compat");
+        pp.Reset();
+        SX_REQUIRE(pp.total == 0 && !pp.saw_summary && pp.cache_dir.empty());
+
+        lilith::PrepareProgress pp_zero;
+        SX_REQUIRE(pp_zero.FeedLine("prepared     0/0 shaders (no shader containers found)"));
+        SX_REQUIRE(pp_zero.saw_summary && pp_zero.total == 0 && pp_zero.pipelines == 0);
+
+        SX_REQUIRE(lilith::IsDstorageCacheFileName("data.bin"));
+        SX_REQUIRE(lilith::IsDstorageCacheFileName("index.bin"));
+        SX_REQUIRE(lilith::IsDstorageCacheFileName("zlib-3.dat"));
+        SX_REQUIRE(lilith::IsDstorageCacheFileName("zlib-0.idx"));
+        SX_REQUIRE(!lilith::IsDstorageCacheFileName("other.bin"));
+        SX_REQUIRE(!lilith::IsDstorageCacheFileName("zlib-.dat"));
+        SX_REQUIRE(!lilith::IsDstorageCacheFileName("zlib-3.tmp"));
+
+        const std::filesystem::path sh_tmp = std::filesystem::temp_directory_path() / "lilith-test-shaders-3";
+        std::error_code sec;
+        std::filesystem::remove_all(sh_tmp, sec);
+        std::filesystem::create_directories(sh_tmp / "cache" / "pipelines", sec);
+        std::filesystem::create_directories(sh_tmp / "cache" / "shaders", sec);
+        std::filesystem::create_directories(sh_tmp / "cache" / "images", sec);
+        std::filesystem::create_directories(sh_tmp / "cache" / "dstorage", sec);
+        std::filesystem::create_directories(sh_tmp / "replace", sec);
+        std::filesystem::create_directories(sh_tmp / "pkg", sec);
+        {
+            std::ofstream(sh_tmp / "cache" / "pipelines" / "p1.bin", std::ios::binary) << "12345";
+            std::ofstream(sh_tmp / "cache" / "pipelines" / "p2.bin", std::ios::binary) << "123";
+            std::ofstream(sh_tmp / "cache" / "shaders" / "s1.bin", std::ios::binary) << "abcdefg";
+            std::ofstream(sh_tmp / "cache" / "images" / "i1.bin", std::ios::binary) << "xy";
+            std::ofstream(sh_tmp / "replace" / "r.dll", std::ios::binary) << "abcd";
+            std::ofstream(sh_tmp / "pkg" / "game.rpf", std::ios::binary) << "1234567890";
+        }
+        const auto brk = lilith::ScanShaderCacheBreakdown(sh_tmp / "cache", sh_tmp / "pkg", sh_tmp / "replace");
+        SX_REQUIRE(brk.prepared_pipelines.files == 2 && brk.prepared_pipelines.bytes == 8);
+        SX_REQUIRE(brk.translated_shaders.files == 1 && brk.translated_shaders.bytes == 7);
+        SX_REQUIRE(brk.images.files == 1 && brk.images.bytes == 2);
+        SX_REQUIRE(brk.dstorage.files == 0 && brk.dstorage.bytes == 0);
+        SX_REQUIRE(brk.shader_replace_configured);
+        SX_REQUIRE(brk.shader_replace.files == 1 && brk.shader_replace.bytes == 4);
+        SX_REQUIRE(brk.package_present);
+        SX_REQUIRE(brk.package_base.files == 1 && brk.package_base.bytes == 10);
+        const auto brk_missing = lilith::ScanShaderCacheBreakdown(sh_tmp / "nope", {}, {});
+        SX_REQUIRE(!brk_missing.package_present && !brk_missing.shader_replace_configured);
+        SX_REQUIRE(brk_missing.prepared_pipelines.files == 0);
+        const auto bounded = lilith::ScanDirectoryUsage(sh_tmp / "cache", 1);
+        SX_REQUIRE(bounded.files == 1);
+
+        const std::filesystem::path ds_dir = sh_tmp / "cache" / "dstorage";
+        auto check = lilith::CheckDecodedTextureCache(ds_dir);
+        SX_REQUIRE(check.state == lilith::DstorageState::kNone && check.files == 0);
+
+        std::string good_header = "BW dstorage";
+        good_header.append(5, '\0');
+        good_header.push_back('I');
+        good_header.append(31, 'D');
+        {
+            std::ofstream f(ds_dir / "data.bin", std::ios::binary);
+            f << good_header << "record-bytes";
+        }
+        check = lilith::CheckDecodedTextureCache(ds_dir);
+        SX_REQUIRE(check.state == lilith::DstorageState::kCompatible);
+        SX_REQUIRE(check.files == 1 && check.compatible == 1 && check.incompatible == 0);
+        SX_REQUIRE(check.bytes == good_header.size() + 12);
+
+        {
+            std::ofstream f(ds_dir / "zlib-0.dat", std::ios::binary);
+            f << "LDSR-short";
+        }
+        {
+            std::ofstream f(ds_dir / "index.bin", std::ios::binary);
+            f << good_header.substr(0, 20);
+        }
+        {
+            std::ofstream f(ds_dir / "notes.txt", std::ios::binary);
+            f << "ignored";
+        }
+        check = lilith::CheckDecodedTextureCache(ds_dir);
+        SX_REQUIRE(check.state == lilith::DstorageState::kMixed);
+        SX_REQUIRE(check.files == 3 && check.compatible == 1 && check.incompatible == 2);
+        SX_REQUIRE(check.problems.size() == 2);
+
+        std::uint64_t freed = 0;
+        std::string derr;
+        SX_REQUIRE(lilith::ClearIncompatibleDstorage(ds_dir, freed, derr));
+        SX_REQUIRE(derr.empty());
+        SX_REQUIRE(freed > 0);
+        SX_REQUIRE(std::filesystem::exists(ds_dir / "data.bin"));
+        SX_REQUIRE(!std::filesystem::exists(ds_dir / "zlib-0.dat"));
+        SX_REQUIRE(!std::filesystem::exists(ds_dir / "index.bin"));
+        SX_REQUIRE(std::filesystem::exists(ds_dir / "notes.txt"));
+        check = lilith::CheckDecodedTextureCache(ds_dir);
+        SX_REQUIRE(check.state == lilith::DstorageState::kCompatible && check.files == 1);
+
+        std::filesystem::remove(ds_dir / "data.bin", sec);
+        std::filesystem::remove(ds_dir / "notes.txt", sec);
+        {
+            std::ofstream f(ds_dir / "data.bin", std::ios::binary);
+            f << "not-a-store";
+        }
+        check = lilith::CheckDecodedTextureCache(ds_dir);
+        SX_REQUIRE(check.state == lilith::DstorageState::kIncompatible);
+        std::filesystem::remove_all(sh_tmp, sec);
     }
 
     std::cout << "[test_lilith_scaffold] PASSED (" << banner << ")\n";
