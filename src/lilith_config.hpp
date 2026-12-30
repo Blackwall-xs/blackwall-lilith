@@ -40,7 +40,7 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable();
 struct LauncherConfig {
     int schema_version = kConfigSchemaVersion;
     bool setup_complete = false;
-    std::string engine = "blackwall";
+    std::string engine = "compatibility";
     std::string launcher_language = "auto";
     std::string update_channel = "stable";
     std::string active_profile = "Default";

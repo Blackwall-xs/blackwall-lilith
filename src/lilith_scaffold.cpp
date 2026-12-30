@@ -62,7 +62,12 @@ CliAction ParseCliArgs(int argc, const char* const* argv, CliOptions& opts_out, 
                 opts_out.action = CliAction::kError;
                 return opts_out.action;
             }
-            if (opts_out.engine != "blackwall" && opts_out.engine != "compatibility") {
+            if (opts_out.engine == "blackwall") {
+                error_out = "Blackwall Core is not available in Lilith yet; only 'compatibility' is supported";
+                opts_out.action = CliAction::kError;
+                return opts_out.action;
+            }
+            if (opts_out.engine != "compatibility") {
                 error_out = "Invalid --engine '" + opts_out.engine + "' (expected blackwall or compatibility)";
                 opts_out.action = CliAction::kError;
                 return opts_out.action;
@@ -132,7 +137,7 @@ std::string FormatHelpText() {
            "  --dry-run           Print the resolved launch plan and exit without spawning\n"
            "  --print-plan        Alias for --dry-run\n"
            "  --stage <stage>     Stage for --dry-run: play (default), warmup, or doctor\n"
-           "  --engine <engine>   Engine to run: blackwall (default) or compatibility\n"
+           "  --engine <engine>   Engine to run: compatibility (Blackwall Core is not available yet)\n"
            "  --compat-renderer <mode>  Compatibility renderer: auto (default), translated, or native\n"
            "  --compat-exe <path> Title executable for Blackwall Compatibility\n"
            "  --config <path>     Override launcher configuration file path\n"

@@ -81,7 +81,6 @@ enum class TopTab {
     kMods = 3,
     kSystem = 4,
     kTools = 5,
-    kEngines = 6,
     kMultiplayer = 7,
     kBenchmark = 8,
 };
@@ -840,7 +839,7 @@ std::filesystem::path DiscoverSelfExePath(const char* argv0) {
     return {};
 }
 
-std::filesystem::path DiscoverSiblingRunner(const char* argv0, std::string_view engine = "blackwall") {
+std::filesystem::path DiscoverSiblingRunner(const char* argv0, std::string_view engine = "compatibility") {
     std::error_code ec;
     const std::filesystem::path self_exe = DiscoverSelfExePath(argv0);
     const std::filesystem::path exe_dir = self_exe.empty() ? std::filesystem::path() : self_exe.parent_path();
@@ -1061,7 +1060,8 @@ int main(int argc, char** argv) {
     lilith::LauncherConfig cfg = std::move(load_res.config);
     lilith::i18n::SetLanguage(cfg.launcher_language);
     bool show_setup_screen = !explicit_config && (!config_file_existed || !cfg.setup_complete);
-    if (!cli_opts.engine.empty()) cfg.engine = cli_opts.engine;
+    // Blackwall Core is not selectable in Lilith yet: always run Blackwall Compatibility.
+    cfg.engine = "compatibility";
     if (!cli_opts.compat_renderer.empty()) cfg.compat_renderer = cli_opts.compat_renderer;
     if (!cli_opts.compat_exe_path.empty()) cfg.compat_exe_path = cli_opts.compat_exe_path;
     if (!cli_opts.package_dir.empty()) cfg.package_dir = cli_opts.package_dir;
@@ -1253,15 +1253,9 @@ int main(int argc, char** argv) {
     DoctorState doctor_state;
     std::thread doctor_thread;
     {
-        const std::filesystem::path bw_sibling = DiscoverSiblingRunner(argc > 0 ? argv[0] : nullptr, "blackwall");
-        const bool have_bw = !bw_sibling.empty();
-        if (have_bw || !cfg.runner_path.empty()) {
+        if (!cfg.runner_path.empty()) {
             doctor_state.queried = true;
             lilith::LauncherConfig doc_cfg = cfg;
-            if (have_bw && doc_cfg.engine == "compatibility") {
-                doc_cfg.engine = "blackwall";
-                doc_cfg.runner_path = bw_sibling.string();
-            }
             doctor_thread = std::thread([&doctor_state, &log_buffer, doc_cfg]() {
                 const lilith::EnvBuildResult env_res =
                     lilith::BuildChildEnvironment(doc_cfg, lilith::CaptureProcessEnvironment());
@@ -1550,9 +1544,6 @@ int main(int argc, char** argv) {
         setup_choice = 2;
     }
     std::string setup_error;
-    // Startup engine chooser: shown after first-time setup and on normal launches, so the
-    // user picks Blackwall Core or Blackwall Compatibility before the main page opens.
-    bool show_engine_picker = !show_setup_screen && !explicit_config && cli_opts.engine.empty();
     bool setup_from_settings = false;
 
     auto show_toast = [&](const std::string& msg, std::uint32_t c) {
@@ -1615,9 +1606,6 @@ int main(int argc, char** argv) {
         config_path = next_cfg_path;
         is_portable_config = (choice == 0);
         show_setup_screen = false;
-        if (!setup_from_settings && !explicit_config && cli_opts.engine.empty()) {
-            show_engine_picker = true;
-        }
         setup_from_settings = false;
         inline_error_banner.clear();
         log_buffer.Push(lilith::LogSignal::kPass, "config", "Profile folder: " + cfg.data_root);
@@ -2318,28 +2306,6 @@ int main(int argc, char** argv) {
         });
     };
 
-    auto apply_engine = [&](int idx) {
-        if (child_runner.IsRunning()) return;
-        const char* eng_id = (idx == 1) ? "compatibility" : "blackwall";
-        if (cfg.engine == eng_id) return;
-        lilith::LauncherConfig cand = cfg;
-        cand.engine = eng_id;
-        const std::filesystem::path sib = DiscoverSiblingRunner(argc > 0 ? argv[0] : nullptr, cand.engine);
-        if (!sib.empty()) cand.runner_path = sib.string();
-        save_candidate(std::move(cand),
-                       idx == 1 ? "Engine: Blackwall Compatibility" : "Engine: Blackwall Core");
-    };
-
-    auto pick_engine = [&](int idx) {
-        apply_engine(idx);
-        show_engine_picker = false;
-        setup_from_settings = false;
-        active_tab = TopTab::kPlay;
-        settings_sub = SettingsSubTab::kGraphics;
-        log_buffer.Push(lilith::LogSignal::kPass, "engine",
-                        idx == 1 ? "Starting with Blackwall Compatibility" : "Starting with Blackwall Core");
-    };
-
     auto trigger_play = [&](bool play_online = false) {
         inline_error_banner.clear();
         std::vector<std::string> errs;
@@ -2412,9 +2378,6 @@ int main(int argc, char** argv) {
             ImGui_ImplSDL3_ProcessEvent(&event);
             if (event.type == SDL_EVENT_QUIT) {
                 running = false;
-            } else if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE &&
-                       show_engine_picker && !show_setup_screen && cfg.setup_complete) {
-                show_engine_picker = false;
             } else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
                        event.window.windowID == SDL_GetWindowID(window)) {
                 if (!child_runner.IsRunning()) {
@@ -2840,8 +2803,8 @@ int main(int argc, char** argv) {
         const float H = w1.y - w0.y;
         const float s = layout_scale;
 
-        const bool show_chrome = !show_setup_screen && !show_engine_picker;
-        DrawAmbientBackdrop(bg, w0, w1, s, show_engine_picker || active_tab == TopTab::kPlay, time_s, logo_tex);
+        const bool show_chrome = !show_setup_screen;
+        DrawAmbientBackdrop(bg, w0, w1, s, active_tab == TopTab::kPlay, time_s, logo_tex);
 
         // -----------------------------------------------------------------
         // TOP FLOATING HEADER BAR (brand | capsule nav | engine pill | window controls)
@@ -2968,9 +2931,6 @@ int main(int argc, char** argv) {
                     SDL_ShowOpenFolderDialog(OnFolderDialogResult, &folder_dialog, window,
                                              cfg.package_dir.empty() ? nullptr : cfg.package_dir.c_str(), false);
                 }
-                if (ImGui::MenuItem(Tr("Engines"))) {
-                    active_tab = TopTab::kEngines;
-                }
                 ImGui::PopFont();
                 ImGui::EndPopup();
             }
@@ -3027,33 +2987,18 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Right-side Engine pill button tucked cleanly left of window buttons (no status dot).
-        const char* eng_pill_txt = Tr("Engine");
-        ImGui::PushFont(fonts.body);
-        const float ep_w = (std::max)(118.0f * s, ImGui::CalcTextSize(eng_pill_txt).x + 40.0f * s);
-        ImGui::PopFont();
-        const float ep_h = 42.0f * s;
-        const ImVec2 ep0(wb_x0 - 16.0f * s - ep_w, w0.y + 17.0f * s);
-        if (show_chrome) {
-            ImGui::SetCursorScreenPos(ep0);
-            if (DrawGhostPillButton("top_eng", eng_pill_txt, ImVec2(ep_w, ep_h), false, s, fonts.body)) {
-                show_engine_picker = true;
-            }
-        }
-
         // Refresh native frameless drag/resize hit-test rectangles.
         hit_state.drag_bar_h = top_h;
         hit_state.resize_margin = 6.0f * s;
         hit_state.maximized = is_maximized;
         hit_state.nav_rect = show_chrome ? HitRect{pill_x - w0.x, pill_y - w0.y, pill_x - w0.x + pill_w, pill_y - w0.y + pill_h} : HitRect{};
-        hit_state.eng_rect = show_chrome ? HitRect{ep0.x - w0.x, ep0.y - w0.y, ep0.x - w0.x + ep_w, ep0.y - w0.y + ep_h} : HitRect{};
+        hit_state.eng_rect = HitRect{};
         hit_state.win_btns_rect = {wb_x0 - w0.x, wb_y - w0.y, wb_x0 - w0.x + wb_w * 3.0f, wb_y - w0.y + wb_h};
 
         // -----------------------------------------------------------------
         // BODY AREA
         // -----------------------------------------------------------------
-        const float bottom_bar_h = show_engine_picker ? 28.0f * s
-                                                      : ((active_tab == TopTab::kPlay) ? 104.0f * s : 84.0f * s);
+        const float bottom_bar_h = (active_tab == TopTab::kPlay) ? 104.0f * s : 84.0f * s;
         const float body_y = w0.y + top_h;
         const float body_h = H - top_h - bottom_bar_h;
 
@@ -3216,119 +3161,6 @@ int main(int argc, char** argv) {
             ImGui::EndChild();
             ImGui::PopStyleVar();
             ImGui::PopStyleColor();
-        } else if (show_engine_picker) {
-            // Dim backdrop scrim behind the picker so the heading and cards stay crisp over the iceberg.
-            bg->AddRectFilled(ImVec2(w0.x, body_y), w1, Col(0x06060AFFU, 0.58f));
-
-            if (!show_setup_screen && cfg.setup_complete) {
-                ImGui::SetCursorScreenPos(ImVec2(w0.x + edge_x, body_y + 14.0f * s));
-                if (DrawGhostPillButton("pick_back", Tr("Back"), ImVec2(104.0f * s, 36.0f * s), false, s, fonts.small)) {
-                    show_engine_picker = false;
-                }
-            }
-
-            const float pw = (std::min)(W - 96.0f * s, 1120.0f * s);
-            const float px = w0.x + (W - pw) * 0.5f;
-            const float heading_y = body_y + 22.0f * s;
-
-            ImGui::PushFont(fonts.page);
-            const char* heading = Tr("Choose Your Engine");
-            const ImVec2 hsz = ImGui::CalcTextSize(heading);
-            bg->AddText(ImVec2(w0.x + (W - hsz.x) * 0.5f, heading_y), Col(kColWhite), heading);
-            ImGui::PopFont();
-
-            ImGui::PushFont(fonts.body);
-            const char* sub = Tr("Select which Blackwall engine Lilith should open. You can switch anytime from the Engine button.");
-            const ImVec2 ssz = ImGui::CalcTextSize(sub);
-            bg->AddText(ImVec2(w0.x + (W - ssz.x) * 0.5f, heading_y + hsz.y + 10.0f * s), Col(kColTextSub), sub);
-            ImGui::PopFont();
-
-            const float gap = 28.0f * s;
-            const float card_w = (pw - gap) * 0.5f;
-            const float footer_h = 56.0f * s;
-            const float cards_y = (std::max)(heading_y + hsz.y + ssz.y + 44.0f * s,
-                                             body_y + (body_h - 420.0f * s) * 0.56f);
-            const float card_h = std::clamp(w1.y - bottom_bar_h - cards_y - footer_h, 300.0f * s, 400.0f * s);
-            const float pad = 28.0f * s;
-            int pick_choice = -1;
-
-            auto picker_card = [&](int idx, const char* id, const char* title, const char* tag,
-                                   const char* desc, const char* exe_name) {
-                const char* eng_id = (idx == 1 ? "compatibility" : "blackwall");
-                const bool active = (cfg.engine == eng_id);
-                std::error_code iec;
-                const bool sib_ok = !DiscoverSiblingRunner(argc > 0 ? argv[0] : nullptr, eng_id).empty();
-                const bool cfg_ok = active && !cfg.runner_path.empty() &&
-                                    std::filesystem::exists(cfg.runner_path, iec) && !iec;
-                const bool installed = sib_ok || cfg_ok;
-                const ImVec2 p0(px + (card_w + gap) * static_cast<float>(idx), cards_y);
-                const ImVec2 p1(p0.x + card_w, p0.y + card_h);
-                const float cr = 22.0f * s;
-
-                ImGui::SetCursorScreenPos(p0);
-                ImGui::PushID(id);
-                const bool top_clicked = ImGui::InvisibleButton("pick_area", ImVec2(card_w, card_h - pad - 60.0f * s));
-                ImGui::PopID();
-                const bool hov = ImGui::IsMouseHoveringRect(p0, p1);
-
-                bg->AddRectFilled(ImVec2(p0.x - 4.0f * s, p0.y + 8.0f * s),
-                                  ImVec2(p1.x + 4.0f * s, p1.y + 12.0f * s),
-                                  Col(0x000000FFU, 0.45f), cr + 4.0f * s);
-                bg->AddRectFilled(p0, p1, Col(active ? 0x1D1014FFU : (hov ? 0x171720FFU : 0x121219FFU), 0.93f), cr);
-                bg->AddRect(p0, p1, Col(active ? kColCrimson : (hov ? kColCrimsonHot : kColWhite),
-                                        active ? 0.85f : (hov ? 0.50f : 0.15f)), cr, 0, active || hov ? 1.8f : 1.1f);
-                bg->AddLine(ImVec2(p0.x + cr, p0.y + 1.0f), ImVec2(p1.x - cr, p0.y + 1.0f),
-                            Col(kColWhite, 0.30f), 1.0f);
-
-                DrawChip(bg, ImVec2(p0.x + pad, p0.y + 24.0f * s), active ? Tr("CURRENT") : tag,
-                         active ? kColCrimsonHot : kColInfo, fonts.small, s);
-                const char* inst_txt = installed ? Tr("INSTALLED") : Tr("MISSING");
-                ImGui::PushFont(fonts.small);
-                const float inst_w = ImGui::CalcTextSize(inst_txt).x + 20.0f * s;
-                ImGui::PopFont();
-                DrawChip(bg, ImVec2(p1.x - pad - inst_w, p0.y + 24.0f * s),
-                         inst_txt, installed ? kColOk : kColWarn, fonts.small, s);
-
-                ImGui::PushFont(fonts.title);
-                bg->AddText(ImVec2(p0.x + pad, p0.y + 70.0f * s), Col(kColWhite), title);
-                ImGui::PopFont();
-
-                ImGui::PushFont(fonts.body);
-                ImGui::SetCursorScreenPos(ImVec2(p0.x + pad, p0.y + 116.0f * s));
-                ImGui::PushTextWrapPos(p1.x - pad);
-                ImGui::TextColored(Rgba(kColTextSub), "%s", desc);
-                ImGui::PopTextWrapPos();
-                ImGui::PopFont();
-
-                ImGui::PushFont(fonts.mono);
-                bg->AddText(ImVec2(p0.x + pad, p1.y - pad - 52.0f * s - 28.0f * s),
-                            Col(kColTextMuted), exe_name);
-                ImGui::PopFont();
-
-                ImGui::SetCursorScreenPos(ImVec2(p0.x + pad, p1.y - pad - 52.0f * s));
-                const bool cta_clicked = DrawBigPlayButton(
-                    idx == 0 ? "pick_core" : "pick_compat",
-                    idx == 0 ? Tr("Open Blackwall Core") : Tr("Open Blackwall Compatibility"),
-                    ImVec2(card_w - pad * 2.0f, 52.0f * s), false, fonts.body_bold, s, active, true);
-                if (top_clicked || cta_clicked) pick_choice = idx;
-            };
-
-            picker_card(0, "pick_0", "Blackwall Core", Tr("PRIMARY"),
-                        Tr("Original C++20 title runner with D3D12 and Vulkan backends, doctor diagnostics, and pipeline warm-up."),
-                        "blackwall.exe");
-            picker_card(1, "pick_1", "Blackwall Compatibility", Tr("SECOND ENGINE"),
-                        Tr("Windows D3D12 compatibility runtime with Translated and Native paths, F10/F9 overlay, and isolated shader cache."),
-                        "bwcompat.exe");
-
-            ImGui::PushFont(fonts.small);
-            const std::string foot = std::string(Tr("Profile folder")) + ": " + cfg.data_root +
-                                     "   -   " + Tr("Profile, save, and shader caches stay isolated per engine.");
-            const ImVec2 fsz = ImGui::CalcTextSize(foot.c_str());
-            bg->AddText(ImVec2(w0.x + (W - fsz.x) * 0.5f, cards_y + card_h + 20.0f * s),
-                        Col(kColTextMuted), foot.c_str());
-            ImGui::PopFont();
-
-            if (pick_choice >= 0) pick_engine(pick_choice);
         } else if (active_tab == TopTab::kPlay) {
             // Refresh shader cache stats periodically.
             const Uint64 now_ms = SDL_GetTicks();
@@ -4267,7 +4099,6 @@ int main(int argc, char** argv) {
                         if (DrawGhostPillButton("s_prof_setup", Tr("Change Folder..."), ImVec2(190.0f * s, 40.0f * s), false, s, fonts.small)) {
                             setup_error.clear();
                             setup_from_settings = true;
-                            show_engine_picker = false;
                             show_setup_screen = true;
                         }
                         ImGui::SameLine(0.0f, 10.0f * s);
@@ -4302,16 +4133,6 @@ int main(int argc, char** argv) {
                         ImGui::SetNextItemWidth(row_w);
                         ImGui::InputText("##s_save", edit_save_root, sizeof(edit_save_root));
                         ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
-                        DrawHairlineDivider(row_w, s);
-                    }
-                    if (matches_search("Engines", "Switch between Blackwall Core and Compatibility.")) {
-                        float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                        begin_row("s_engines", "Engines", is_compat ? "Active: Blackwall Compatibility" : "Active: Blackwall Core", "None", "None", 170.0f * s, 40.0f * s, cx, cy, ny);
-                        ImGui::SetCursorPos(ImVec2(cx, cy));
-                        if (DrawGhostPillButton("s_eng_jump", Tr("Switch Engine"), ImVec2(170.0f * s, 40.0f * s), false, s, fonts.small)) {
-                            show_engine_picker = true;
-                        }
-                        ImGui::SetCursorPos(ImVec2(0.0f, ny));
                         DrawHairlineDivider(row_w, s);
                     }
                     combo_row("##s_uiscl", "Interface size", "Scale launcher UI text and spacing.", kUiScaleLabels, 6, edit_ui_scale_idx, 160.0f, "None", "None");
@@ -5519,79 +5340,6 @@ int main(int argc, char** argv) {
                 }
                 ImGui::EndChild();
                 ImGui::PopStyleColor();
-            } else if (active_tab == TopTab::kEngines) {
-                ImGui::PushFont(fonts.page);
-                ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Engines"));
-                ImGui::PopFont();
-                ImGui::TextColored(Rgba(kColTextMuted), "%s",
-                                   Tr("Switch between Blackwall Core and Blackwall Compatibility. Saves, shader cache, and logs stay isolated per engine."));
-                ImGui::Dummy(ImVec2(0.0f, 20.0f * s));
-
-                const float gap = 22.0f * s;
-                const float ecw = (cw - gap) * 0.5f;
-                const float ech = 286.0f * s;
-                auto ecard = [&](int idx, const char* title, const char* sub, const char* desc, const char* exe_name) {
-                    const char* eng_id = (idx == 1 ? "compatibility" : "blackwall");
-                    const bool active = (cfg.engine == eng_id);
-                    std::error_code iec;
-                    const bool installed = !DiscoverSiblingRunner(argc > 0 ? argv[0] : nullptr, eng_id).empty() ||
-                                           (active && !cfg.runner_path.empty() &&
-                                            std::filesystem::exists(cfg.runner_path, iec) && !iec);
-                    ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(active ? 0x1D1014FFU : 0x14141BFFU, 0.94f));
-                    ImGui::PushStyleColor(ImGuiCol_Border, Rgba(active ? kColCrimson : 0xFFFFFF18U, active ? 0.80f : 1.0f));
-                    ImGui::BeginChild(idx == 0 ? "ec_bw" : "ec_cp", ImVec2(ecw, ech), ImGuiChildFlags_Borders);
-                    ImDrawList* cdl = ImGui::GetWindowDrawList();
-                    const ImVec2 cp = ImGui::GetWindowPos();
-                    DrawChip(cdl, ImVec2(cp.x + 24.0f * s, cp.y + 22.0f * s),
-                             active ? Tr("ACTIVE") : sub, active ? kColCrimsonHot : kColInfo, fonts.small, s);
-                    const char* inst_txt = installed ? Tr("INSTALLED") : Tr("MISSING");
-                    ImGui::PushFont(fonts.small);
-                    const float inst_w = ImGui::CalcTextSize(inst_txt).x + 20.0f * s;
-                    ImGui::PopFont();
-                    DrawChip(cdl, ImVec2(cp.x + ecw - 24.0f * s - inst_w, cp.y + 22.0f * s),
-                             inst_txt, installed ? kColOk : kColWarn, fonts.small, s);
-
-                    ImGui::SetCursorPos(ImVec2(24.0f * s, 68.0f * s));
-                    ImGui::PushFont(fonts.title);
-                    ImGui::TextColored(Rgba(kColWhite), "%s", title);
-                    ImGui::PopFont();
-                    ImGui::SetCursorPos(ImVec2(24.0f * s, 106.0f * s));
-                    ImGui::PushTextWrapPos(ecw - 24.0f * s);
-                    ImGui::TextColored(Rgba(kColTextSub), "%s", desc);
-                    ImGui::PopTextWrapPos();
-                    ImGui::SetCursorPos(ImVec2(24.0f * s, ech - 62.0f * s));
-                    ImGui::BeginDisabled(is_running);
-                    if (active) {
-                        DrawGhostPillButton(idx == 0 ? "ec_act0" : "ec_act1", Tr("Selected"),
-                                            ImVec2(152.0f * s, 42.0f * s), true, s, fonts.small);
-                    } else if (DrawBigPlayButton(idx == 0 ? "ec_use0" : "ec_use1", Tr("Use Engine"),
-                                                 ImVec2(176.0f * s, 42.0f * s), false, fonts.small, s, false, false)) {
-                        apply_engine(idx);
-                    }
-                    ImGui::EndDisabled();
-                    ImGui::PushFont(fonts.mono);
-                    const float ex_w = ImGui::CalcTextSize(exe_name).x;
-                    cdl->AddText(ImVec2(cp.x + ecw - 24.0f * s - ex_w, cp.y + ech - 49.0f * s), Col(kColTextMuted), exe_name);
-                    ImGui::PopFont();
-                    ImGui::EndChild();
-                    ImGui::PopStyleColor(2);
-                };
-
-                ecard(0, "Blackwall Core", Tr("PRIMARY"),
-                      Tr("Original C++20 title runner with D3D12 / Vulkan backends, doctor diagnostics, and pipeline warm-up."),
-                      "blackwall.exe");
-                ImGui::SameLine(0.0f, gap);
-                ecard(1, "Blackwall Compatibility", Tr("SECOND ENGINE"),
-                      Tr("Windows D3D12 compatibility runtime with translated and native paths, F10/F9 overlay, and isolated shader cache."),
-                      "bwcompat.exe");
-
-                ImGui::Dummy(ImVec2(0.0f, 22.0f * s));
-                DrawHairlineDivider(cw, s);
-                ImGui::PushFont(fonts.mono);
-                ImGui::TextColored(Rgba(kColTextMuted), "%s: %s", Tr("Active profile folder"), profile_dir.string().c_str());
-                ImGui::TextColored(Rgba(kColTextMuted), "%s: %s", Tr("Active runner binary"),
-                                   cfg.runner_path.empty() ? Tr("(not found)") : cfg.runner_path.c_str());
-                ImGui::PopFont();
             } else if (active_tab == TopTab::kMultiplayer) {
                 ImGui::PushFont(fonts.page);
                 ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Multiplayer"));
@@ -5667,7 +5415,7 @@ int main(int argc, char** argv) {
                 } else if (!is_compat) {
                     ImGui::PushFont(fonts.body);
                     ImGui::TextColored(Rgba(kColWarn), "%s",
-                                       Tr("Multiplayer currently runs with Blackwall Compatibility. Switch engines from the top-right Engine button."));
+                                       Tr("Multiplayer runs with Blackwall Compatibility."));
                     ImGui::PopFont();
                 } else if (!mp_st.installed) {
                     ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x0D0D14FFU, 0.94f));

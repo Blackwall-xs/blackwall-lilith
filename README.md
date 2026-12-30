@@ -2,7 +2,7 @@
 
 Lilith is the cross-platform desktop launcher for the Blackwall project, built with C++20, SDL3, and Dear ImGui.
 
-It drives both **Blackwall Core** (`blackwall.exe`) and **Blackwall Compatibility** (`bwcompat.exe`) from a single frameless interface with isolated profile directories, pre-flight diagnostics, shader warmup, and launch-plan inspection.
+It drives **Blackwall Compatibility** (`bwcompat.exe`) from a single frameless interface with isolated profile directories, pre-flight diagnostics, shader warmup, and launch-plan inspection. Blackwall Core is still work in progress and unplayable, so it is not selectable in the launcher yet.
 
 ## Repositories
 
@@ -13,10 +13,10 @@ It drives both **Blackwall Core** (`blackwall.exe`) and **Blackwall Compatibilit
 ## Features
 
 - Opens maximized by default with a frameless header and floating minimize, maximize/restore, and close controls.
-- Startup engine chooser: choose **Blackwall Core** or **Blackwall Compatibility** before the main page opens.
-- Five views (`Play`, `Settings`, `Engines`, `System`, `Tools`) with a docked launch bar on secondary tabs.
-- Engine-scoped Settings tabs: Core owns the GPU Backend (D3D12/Vulkan), save root, and safety switches; Compatibility owns Display, Upscaling, Quality, Perf & Input, and compatibility paths.
-- Engine selection (`--engine blackwall` or `--engine compatibility`) that automatically discovers the sibling `blackwall.exe` or `bwcompat.exe` binary.
+- Opens straight to the Blackwall Compatibility view; no engine chooser while Blackwall Core is unfinished.
+- Views (`Play`, `Settings`, `Saves`, `Mods`, `Multiplayer`, `Shaders`, `Benchmark`, `System`) with a docked launch bar on secondary tabs.
+- Compatibility Settings tabs: Graphics, Display, Controls, Game, Launcher, and Advanced.
+- Compatibility engine selection (`--engine compatibility`) that automatically discovers the sibling `bwcompat.exe` binary.
 - Renderer selector for Compatibility (`--compat-renderer auto|translated|native`) and explicit binary override (`--compat-exe`).
 - Environment mapping and isolated config/profile folders for each engine.
 - Dry-run inspection (`--print-plan`, `--dry-run`) and diagnostic bundle export with secret redaction.

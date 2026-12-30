@@ -42,7 +42,8 @@ bool IsAllowedGpuBackend(std::string_view val) {
 }
 
 bool IsAllowedEngine(std::string_view val) {
-    return val == "blackwall" || val == "compatibility";
+    // Blackwall Core is not selectable in Lilith yet; only Compatibility is supported.
+    return val == "compatibility";
 }
 
 bool IsAllowedUpdateChannel(std::string_view val) {
@@ -210,7 +211,7 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
     static const std::vector<ConfigFieldDesc> kTable = {
         {"schema_version", ConfigFieldType::kInt, "1", 1, kConfigSchemaVersion, nullptr, "integer in [1, 1]"},
         {"setup_complete", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
-        {"engine", ConfigFieldType::kEnum, "blackwall", 0, 0, "blackwall,compatibility", "one of {blackwall, compatibility}"},
+        {"engine", ConfigFieldType::kEnum, "compatibility", 0, 0, "compatibility", "compatibility (Blackwall Core not available yet)"},
         {"launcher_language", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedLauncherLanguages, "auto or supported UI locale"},
         {"update_channel", ConfigFieldType::kEnum, "stable", 0, 0, "stable,nightly", "one of {stable, nightly}"},
         {"active_profile", ConfigFieldType::kString, "Default", 0, 0, nullptr, "active named profile"},
@@ -543,16 +544,21 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
     read_bool("setup_complete", false, cfg.setup_complete);
     if (const json::Value* ve = root.Find("engine")) {
         if (!ve->IsString()) {
-            cfg.engine = "blackwall";
+            cfg.engine = "compatibility";
             res.modified_on_load = true;
-            res.warnings.push_back("Config key 'engine' had invalid type; reset to 'blackwall'.");
+            res.warnings.push_back("Config key 'engine' had invalid type; reset to 'compatibility'.");
         } else {
             const std::string lower = ToLowerAscii(ve->string_val);
             if (!IsAllowedEngine(lower)) {
-                cfg.engine = "blackwall";
+                cfg.engine = "compatibility";
                 res.modified_on_load = true;
-                res.warnings.push_back("Config key 'engine' unsupported value '" + ve->string_val +
-                                       "'; clamped to 'blackwall'.");
+                if (lower == "blackwall") {
+                    res.warnings.push_back(
+                        "Config key 'engine' was 'blackwall'; Blackwall Core is not available yet, using 'compatibility'.");
+                } else {
+                    res.warnings.push_back("Config key 'engine' unsupported value '" + ve->string_val +
+                                           "'; clamped to 'compatibility'.");
+                }
             } else {
                 if (lower != ve->string_val) {
                     res.modified_on_load = true;
@@ -955,7 +961,8 @@ bool ValidateConfigForSave(
         errors_out.push_back("Unsupported schema_version: " + std::to_string(cfg.schema_version));
     }
     if (!IsAllowedEngine(cfg.engine)) {
-        errors_out.push_back("Invalid engine '" + cfg.engine + "' (expected 'blackwall' or 'compatibility').");
+        errors_out.push_back("Invalid engine '" + cfg.engine +
+                             "': Blackwall Core is not available in Lilith yet, only 'compatibility' is supported.");
     }
     if (!IsAllowedUpdateChannel(cfg.update_channel)) {
         errors_out.push_back("Invalid update_channel '" + cfg.update_channel + "' (expected 'stable' or 'nightly').");
