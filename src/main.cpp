@@ -1787,6 +1787,140 @@ int main(int argc, char** argv) {
         show_toast("Save failed", kColFail);
         return false;
     };
+    // Build a config from the Settings tab editors; used for auto-save.
+    auto build_settings_candidate = [&]() -> lilith::LauncherConfig {
+        const char* bs[] = {"d3d12", "vulkan"};
+        const char* rs[] = {"auto", "translated", "native"};
+        lilith::LauncherConfig cand = cfg;
+        cand.setup_complete = true;
+        cand.gpu_backend = bs[std::clamp(edit_gpu_idx, 0, 1)];
+        cand.compat_renderer = rs[std::clamp(edit_compat_renderer_idx, 0, 2)];
+        cand.compat_console = kConsoleVals[std::clamp(edit_console_idx, 0, 1)];
+        cand.compat_exe_path = edit_compat_exe;
+        cand.compat_mods_dir = edit_mods_dir;
+        cand.frame_cap = std::clamp(edit_frame_cap, -1, 1000);
+        cand.pipeline_workers = std::clamp(edit_pipeline_workers, 0, 128);
+        cand.save_root = edit_save_root;
+
+        cand.compat_resolution = kResVals[std::clamp(edit_res_idx, 0, 6)];
+        cand.compat_display_mode = kDispVals[std::clamp(edit_disp_idx, 0, 2)];
+        cand.compat_vsync = kVsyncVals[std::clamp(edit_vsync_idx, 0, 2)];
+        cand.compat_allow_tearing = kTriVals[std::clamp(edit_tearing_idx, 0, 2)];
+        cand.compat_hdr = kHdrVals[std::clamp(edit_hdr_idx, 0, 2)];
+        cand.compat_hdr_paper_white = std::clamp(edit_hdr_pw, 0, 500);
+        cand.compat_hdr_peak_nits = std::clamp(edit_hdr_peak, 0, 4000);
+        cand.compat_hdr_black_level = std::clamp(edit_hdr_black, -1, 100);
+        cand.compat_hdr_brightness = std::clamp(edit_hdr_bright, -1, 100);
+        cand.compat_gamma = std::clamp(edit_gamma, -1, 30);
+        cand.compat_smooth_frame_pacing = kTriVals[std::clamp(edit_pacing_idx, 0, 2)];
+        cand.compat_perf_alerts = kPerfAlertsVals[std::clamp(edit_perf_alerts_idx, 0, 2)];
+        cand.compat_panel_scale = kPanelScaleVals[std::clamp(edit_panel_scale_idx, 0, 5)];
+        cand.compat_panel_opacity = kPanelOpVals[std::clamp(edit_panel_op_idx, 0, 6)];
+        cand.compat_panel_corner = kPanelCornerVals[std::clamp(edit_panel_corner_idx, 0, 4)];
+        cand.compat_overlay_theme = kOvThemeVals[std::clamp(edit_ov_theme_idx, 0, 7)];
+        cand.compat_ultrawide = edit_ultrawide;
+        cand.compat_hide_pipeline_banner = edit_hide_banner;
+        cand.compat_perf_overlay = edit_perf_ov;
+        cand.compat_game_language = kLangVals[std::clamp(edit_lang_idx, 0, 13)];
+
+        cand.compat_upscaler = kUpVals[std::clamp(edit_up_idx, 0, 3)];
+        cand.compat_upscaler_mode = kUpModeVals[std::clamp(edit_up_mode_idx, 0, 6)];
+        cand.compat_rr_mode = kUpModeVals[std::clamp(edit_rr_mode_idx, 0, 6)];
+        cand.compat_dlss_preset = kPresetVals[std::clamp(edit_dlss_preset_idx, 0, 9)];
+        cand.compat_rr_preset = kPresetVals[std::clamp(edit_rr_preset_idx, 0, 9)];
+        cand.compat_dlss_int8 = kInt8Vals[std::clamp(edit_int8_idx, 0, 6)];
+        cand.compat_dlss_int8_fg_engine = kInt8FgVals[std::clamp(edit_int8_fg_idx, 0, 1)];
+        cand.compat_sharpening = kSharpVals[std::clamp(edit_sharp_idx, 0, 11)];
+        cand.compat_sharpener = kSharpenerVals[std::clamp(edit_sharpener_idx, 0, 1)];
+        cand.compat_frame_generation = kFgVals[std::clamp(edit_fg_idx, 0, 3)];
+        cand.compat_frame_generator = kFgImplVals[std::clamp(edit_fg_impl_idx, 0, 3)];
+        cand.compat_reflex = kReflexVals[std::clamp(edit_reflex_idx, 0, 3)];
+        cand.compat_frame_warp = edit_fw_on;
+        cand.compat_frame_warp_reach = kFwReachVals[std::clamp(edit_fw_reach_idx, 0, 5)];
+        cand.compat_ray_reconstruction = kRrVals[std::clamp(edit_rr_idx, 0, 2)];
+        cand.compat_max_rt = edit_max_rt;
+        cand.compat_neural_rendering = kRrVals[std::clamp(edit_nr_idx, 0, 2)];
+        cand.compat_nr_scale = kNrScaleVals[std::clamp(edit_nr_scale_idx, 0, 3)];
+        cand.compat_nr_intensity = kNrPctVals[std::clamp(edit_nr_int_idx, 0, 10)];
+        cand.compat_nr_structure = kNrPctVals[std::clamp(edit_nr_str_idx, 0, 10)];
+        cand.compat_nr_tone = kNrPctVals[std::clamp(edit_nr_tone_idx, 0, 10)];
+        cand.compat_nr_skin = kNrSkinVals[std::clamp(edit_nr_skin_idx, 0, 5)];
+        cand.compat_exposure = kExpVals[std::clamp(edit_exp_idx, 0, 8)];
+
+        cand.compat_texture_detail = kTexVals[std::clamp(edit_tex_idx, 0, 2)];
+        cand.compat_aniso_16 = edit_aniso;
+        cand.compat_full_reflections = edit_full_refl;
+        cand.compat_draw_scale = kDrawVals[std::clamp(edit_draw_idx, 0, 5)];
+        cand.compat_crowd_density = kDensVals[std::clamp(edit_crowd_idx, 0, 7)];
+        cand.compat_traffic_density = kDensVals[std::clamp(edit_traffic_idx, 0, 7)];
+        cand.compat_depth_of_field = kTriVals[std::clamp(edit_dof_idx, 0, 2)];
+        cand.compat_vignette = kTriVals[std::clamp(edit_vig_idx, 0, 2)];
+        cand.compat_aim_vignette = kTriVals[std::clamp(edit_aim_vig_idx, 0, 2)];
+        cand.compat_dark_edges = kTriVals[std::clamp(edit_dark_edges_idx, 0, 2)];
+        cand.compat_heat_haze = kTriVals[std::clamp(edit_haze_idx, 0, 2)];
+        cand.compat_yellow_filter = kYelVals[std::clamp(edit_yel_idx, 0, 5)];
+        cand.compat_rain_fix = kTriVals[std::clamp(edit_rain_idx, 0, 2)];
+        cand.compat_weather_fix = kTriVals[std::clamp(edit_weather_idx, 0, 2)];
+        cand.compat_shadow_fix = edit_shadow_fix;
+        cand.compat_amd_foliage_fix = edit_amd_foliage;
+        cand.compat_steady_light = edit_steady_light;
+        cand.compat_first_person = edit_fp;
+        cand.compat_first_person_fov = std::clamp(edit_fp_fov, 0, 120);
+        cand.compat_scaling_mode = kScaleModeVals[std::clamp(edit_scale_mode_idx, 0, 7)];
+        cand.compat_taa = kTaaVals[std::clamp(edit_taa_idx, 0, 3)];
+        cand.compat_allow_taa_off = kTriVals[std::clamp(edit_allow_taa_off_idx, 0, 2)];
+        cand.compat_motion_blur = kTriVals[std::clamp(edit_mb_idx, 0, 2)];
+        cand.compat_motion_blur_limit = kMbLimVals[std::clamp(edit_mb_lim_idx, 0, 6)];
+        cand.compat_motion_blur_scale = kMbScVals[std::clamp(edit_mb_sc_idx, 0, 6)];
+        cand.compat_sync_interval = std::clamp(edit_sync_int, 0, 4);
+        cand.compat_tree_tessellation = kTriVals[std::clamp(edit_tree_tess_idx, 0, 2)];
+
+        cand.compat_async_compute = kTriVals[std::clamp(edit_async_idx, 0, 2)];
+        cand.compat_large_pages = edit_large_pages;
+        cand.compat_gpu_upload = kGpuUploadVals[std::clamp(edit_gpu_upload_idx, 0, 1)];
+        cand.compat_subrender_workers = std::clamp(edit_subrender, 0, 8);
+        cand.compat_lazy_pipelines = kTriVals[std::clamp(edit_lazy_pipe_idx, 0, 2)];
+        cand.compat_prepare_mode = kPrepModeVals[std::clamp(edit_prep_mode_idx, 0, 2)];
+        cand.compat_dred = kDredVals[std::clamp(edit_dred_idx, 0, 2)];
+        cand.compat_mip_bias = edit_mip_bias;
+        cand.compat_no_mods = edit_no_mods;
+        cand.compat_cache_max_gb = std::clamp(edit_cache_gb, 0, 200);
+        cand.compat_stream_budget_mb = std::clamp(edit_stream_mb, 0, 65536);
+        cand.compat_card_budget_mb = std::clamp(edit_card_mb, 0, 65536);
+        cand.compat_kept_mips_mb = std::clamp(edit_kept_mips, 0, 16384);
+        cand.compat_dstorage_cache_gb = std::clamp(edit_dstorage_gb, 0, 200);
+        cand.compat_audio_headphones = kHpVals[std::clamp(edit_hp_idx, 0, 2)];
+        cand.compat_audio_buffer_ms = std::clamp(edit_audio_buf, 0, 200);
+        cand.compat_audio_mmcss = kTriVals[std::clamp(edit_audio_mmcss_idx, 0, 2)];
+        cand.compat_mnk = kTriVals[std::clamp(edit_mnk_idx, 0, 2)];
+        cand.compat_bindings_path = edit_bindings_path;
+        cand.compat_ds_haptics = kTriVals[std::clamp(edit_haptics_idx, 0, 2)];
+        cand.compat_ds_triggers = kTriVals[std::clamp(edit_triggers_idx, 0, 2)];
+        cand.compat_ds_trigger_strength = kTrigStrVals[std::clamp(edit_ds_trig_str_idx, 0, 4)];
+        cand.compat_ds_trigger_rumble = kTriVals[std::clamp(edit_ds_trig_rumb_idx, 0, 2)];
+        cand.compat_ds_sdl = kTriVals[std::clamp(edit_ds_sdl_idx, 0, 2)];
+        cand.compat_ds_touchpad = kTriVals[std::clamp(edit_touchpad_idx, 0, 2)];
+        cand.compat_ds_speaker = kSpeakerVals[std::clamp(edit_ds_speaker_idx, 0, 3)];
+        cand.compat_ds_bt_speaker = kTriVals[std::clamp(edit_ds_bt_spk_idx, 0, 2)];
+        cand.compat_ds_police_radio = kTriVals[std::clamp(edit_ds_radio_idx, 0, 2)];
+        cand.compat_ds_speaker_gain_db = std::clamp(edit_ds_gain, -12, 12);
+        cand.compat_ds_lightbar = kLedVals[std::clamp(edit_ds_lightbar_idx, 0, 2)];
+        cand.compat_ds_ps5_feel = kTriVals[std::clamp(edit_ds_feel_idx, 0, 2)];
+        cand.compat_xbox_led = kLedVals[std::clamp(edit_xbox_led_idx, 0, 2)];
+        cand.compat_achievements = kTriVals[std::clamp(edit_ach_idx, 0, 2)];
+        cand.compat_achievement_toasts = kTriVals[std::clamp(edit_ach_toast_idx, 0, 2)];
+        cand.compat_fsr_path = edit_fsr_path;
+        cand.compat_xess_path = edit_xess_path;
+        cand.compat_dlss_path = edit_dlss_path;
+        cand.compat_mfg_unlocker = edit_mfg_unlocker;
+        cand.compat_shader_replace = edit_shader_replace;
+        cand.compat_custom_env = edit_custom_env;
+        cand.compat_ui_scale = kUiScaleVals[std::clamp(edit_ui_scale_idx, 0, 5)];
+        cand.compat_auto_minimize = edit_auto_min;
+        cand.compat_remember_window = edit_rem_win;
+
+        return cand;
+    };
 
     auto apply_import_from_path = [&](const std::string& source_path) {
         if (source_path.empty()) return;
@@ -4030,140 +4164,6 @@ int main(int argc, char** argv) {
 
                 ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
                 ImGui::BeginDisabled(is_running);
-                if (DrawBigPlayButton("s_apply", Tr("Save"), ImVec2(right_w, 46.0f * s), false, fonts.body_bold, s, true, false)) {
-                    const char* bs[] = {"d3d12", "vulkan"};
-                    const char* rs[] = {"auto", "translated", "native"};
-                    lilith::LauncherConfig cand = cfg;
-                    cand.setup_complete = true;
-                    cand.gpu_backend = bs[std::clamp(edit_gpu_idx, 0, 1)];
-                    cand.compat_renderer = rs[std::clamp(edit_compat_renderer_idx, 0, 2)];
-                    cand.compat_console = kConsoleVals[std::clamp(edit_console_idx, 0, 1)];
-                    cand.compat_exe_path = edit_compat_exe;
-                    cand.compat_mods_dir = edit_mods_dir;
-                    cand.frame_cap = std::clamp(edit_frame_cap, -1, 1000);
-                    cand.pipeline_workers = std::clamp(edit_pipeline_workers, 0, 128);
-                    cand.save_root = edit_save_root;
-
-                    cand.compat_resolution = kResVals[std::clamp(edit_res_idx, 0, 6)];
-                    cand.compat_display_mode = kDispVals[std::clamp(edit_disp_idx, 0, 2)];
-                    cand.compat_vsync = kVsyncVals[std::clamp(edit_vsync_idx, 0, 2)];
-                    cand.compat_allow_tearing = kTriVals[std::clamp(edit_tearing_idx, 0, 2)];
-                    cand.compat_hdr = kHdrVals[std::clamp(edit_hdr_idx, 0, 2)];
-                    cand.compat_hdr_paper_white = std::clamp(edit_hdr_pw, 0, 500);
-                    cand.compat_hdr_peak_nits = std::clamp(edit_hdr_peak, 0, 4000);
-                    cand.compat_hdr_black_level = std::clamp(edit_hdr_black, -1, 100);
-                    cand.compat_hdr_brightness = std::clamp(edit_hdr_bright, -1, 100);
-                    cand.compat_gamma = std::clamp(edit_gamma, -1, 30);
-                    cand.compat_smooth_frame_pacing = kTriVals[std::clamp(edit_pacing_idx, 0, 2)];
-                    cand.compat_perf_alerts = kPerfAlertsVals[std::clamp(edit_perf_alerts_idx, 0, 2)];
-                    cand.compat_panel_scale = kPanelScaleVals[std::clamp(edit_panel_scale_idx, 0, 5)];
-                    cand.compat_panel_opacity = kPanelOpVals[std::clamp(edit_panel_op_idx, 0, 6)];
-                    cand.compat_panel_corner = kPanelCornerVals[std::clamp(edit_panel_corner_idx, 0, 4)];
-                    cand.compat_overlay_theme = kOvThemeVals[std::clamp(edit_ov_theme_idx, 0, 7)];
-                    cand.compat_ultrawide = edit_ultrawide;
-                    cand.compat_hide_pipeline_banner = edit_hide_banner;
-                    cand.compat_perf_overlay = edit_perf_ov;
-                    cand.compat_game_language = kLangVals[std::clamp(edit_lang_idx, 0, 13)];
-
-                    cand.compat_upscaler = kUpVals[std::clamp(edit_up_idx, 0, 3)];
-                    cand.compat_upscaler_mode = kUpModeVals[std::clamp(edit_up_mode_idx, 0, 6)];
-                    cand.compat_rr_mode = kUpModeVals[std::clamp(edit_rr_mode_idx, 0, 6)];
-                    cand.compat_dlss_preset = kPresetVals[std::clamp(edit_dlss_preset_idx, 0, 9)];
-                    cand.compat_rr_preset = kPresetVals[std::clamp(edit_rr_preset_idx, 0, 9)];
-                    cand.compat_dlss_int8 = kInt8Vals[std::clamp(edit_int8_idx, 0, 6)];
-                    cand.compat_dlss_int8_fg_engine = kInt8FgVals[std::clamp(edit_int8_fg_idx, 0, 1)];
-                    cand.compat_sharpening = kSharpVals[std::clamp(edit_sharp_idx, 0, 11)];
-                    cand.compat_sharpener = kSharpenerVals[std::clamp(edit_sharpener_idx, 0, 1)];
-                    cand.compat_frame_generation = kFgVals[std::clamp(edit_fg_idx, 0, 3)];
-                    cand.compat_frame_generator = kFgImplVals[std::clamp(edit_fg_impl_idx, 0, 3)];
-                    cand.compat_reflex = kReflexVals[std::clamp(edit_reflex_idx, 0, 3)];
-                    cand.compat_frame_warp = edit_fw_on;
-                    cand.compat_frame_warp_reach = kFwReachVals[std::clamp(edit_fw_reach_idx, 0, 5)];
-                    cand.compat_ray_reconstruction = kRrVals[std::clamp(edit_rr_idx, 0, 2)];
-                    cand.compat_max_rt = edit_max_rt;
-                    cand.compat_neural_rendering = kRrVals[std::clamp(edit_nr_idx, 0, 2)];
-                    cand.compat_nr_scale = kNrScaleVals[std::clamp(edit_nr_scale_idx, 0, 3)];
-                    cand.compat_nr_intensity = kNrPctVals[std::clamp(edit_nr_int_idx, 0, 10)];
-                    cand.compat_nr_structure = kNrPctVals[std::clamp(edit_nr_str_idx, 0, 10)];
-                    cand.compat_nr_tone = kNrPctVals[std::clamp(edit_nr_tone_idx, 0, 10)];
-                    cand.compat_nr_skin = kNrSkinVals[std::clamp(edit_nr_skin_idx, 0, 5)];
-                    cand.compat_exposure = kExpVals[std::clamp(edit_exp_idx, 0, 8)];
-
-                    cand.compat_texture_detail = kTexVals[std::clamp(edit_tex_idx, 0, 2)];
-                    cand.compat_aniso_16 = edit_aniso;
-                    cand.compat_full_reflections = edit_full_refl;
-                    cand.compat_draw_scale = kDrawVals[std::clamp(edit_draw_idx, 0, 5)];
-                    cand.compat_crowd_density = kDensVals[std::clamp(edit_crowd_idx, 0, 7)];
-                    cand.compat_traffic_density = kDensVals[std::clamp(edit_traffic_idx, 0, 7)];
-                    cand.compat_depth_of_field = kTriVals[std::clamp(edit_dof_idx, 0, 2)];
-                    cand.compat_vignette = kTriVals[std::clamp(edit_vig_idx, 0, 2)];
-                    cand.compat_aim_vignette = kTriVals[std::clamp(edit_aim_vig_idx, 0, 2)];
-                    cand.compat_dark_edges = kTriVals[std::clamp(edit_dark_edges_idx, 0, 2)];
-                    cand.compat_heat_haze = kTriVals[std::clamp(edit_haze_idx, 0, 2)];
-                    cand.compat_yellow_filter = kYelVals[std::clamp(edit_yel_idx, 0, 5)];
-                    cand.compat_rain_fix = kTriVals[std::clamp(edit_rain_idx, 0, 2)];
-                    cand.compat_weather_fix = kTriVals[std::clamp(edit_weather_idx, 0, 2)];
-                    cand.compat_shadow_fix = edit_shadow_fix;
-                    cand.compat_amd_foliage_fix = edit_amd_foliage;
-                    cand.compat_steady_light = edit_steady_light;
-                    cand.compat_first_person = edit_fp;
-                    cand.compat_first_person_fov = std::clamp(edit_fp_fov, 0, 120);
-                    cand.compat_scaling_mode = kScaleModeVals[std::clamp(edit_scale_mode_idx, 0, 7)];
-                    cand.compat_taa = kTaaVals[std::clamp(edit_taa_idx, 0, 3)];
-                    cand.compat_allow_taa_off = kTriVals[std::clamp(edit_allow_taa_off_idx, 0, 2)];
-                    cand.compat_motion_blur = kTriVals[std::clamp(edit_mb_idx, 0, 2)];
-                    cand.compat_motion_blur_limit = kMbLimVals[std::clamp(edit_mb_lim_idx, 0, 6)];
-                    cand.compat_motion_blur_scale = kMbScVals[std::clamp(edit_mb_sc_idx, 0, 6)];
-                    cand.compat_sync_interval = std::clamp(edit_sync_int, 0, 4);
-                    cand.compat_tree_tessellation = kTriVals[std::clamp(edit_tree_tess_idx, 0, 2)];
-
-                    cand.compat_async_compute = kTriVals[std::clamp(edit_async_idx, 0, 2)];
-                    cand.compat_large_pages = edit_large_pages;
-                    cand.compat_gpu_upload = kGpuUploadVals[std::clamp(edit_gpu_upload_idx, 0, 1)];
-                    cand.compat_subrender_workers = std::clamp(edit_subrender, 0, 8);
-                    cand.compat_lazy_pipelines = kTriVals[std::clamp(edit_lazy_pipe_idx, 0, 2)];
-                    cand.compat_prepare_mode = kPrepModeVals[std::clamp(edit_prep_mode_idx, 0, 2)];
-                    cand.compat_dred = kDredVals[std::clamp(edit_dred_idx, 0, 2)];
-                    cand.compat_mip_bias = edit_mip_bias;
-                    cand.compat_no_mods = edit_no_mods;
-                    cand.compat_cache_max_gb = std::clamp(edit_cache_gb, 0, 200);
-                    cand.compat_stream_budget_mb = std::clamp(edit_stream_mb, 0, 65536);
-                    cand.compat_card_budget_mb = std::clamp(edit_card_mb, 0, 65536);
-                    cand.compat_kept_mips_mb = std::clamp(edit_kept_mips, 0, 16384);
-                    cand.compat_dstorage_cache_gb = std::clamp(edit_dstorage_gb, 0, 200);
-                    cand.compat_audio_headphones = kHpVals[std::clamp(edit_hp_idx, 0, 2)];
-                    cand.compat_audio_buffer_ms = std::clamp(edit_audio_buf, 0, 200);
-                    cand.compat_audio_mmcss = kTriVals[std::clamp(edit_audio_mmcss_idx, 0, 2)];
-                    cand.compat_mnk = kTriVals[std::clamp(edit_mnk_idx, 0, 2)];
-                    cand.compat_bindings_path = edit_bindings_path;
-                    cand.compat_ds_haptics = kTriVals[std::clamp(edit_haptics_idx, 0, 2)];
-                    cand.compat_ds_triggers = kTriVals[std::clamp(edit_triggers_idx, 0, 2)];
-                    cand.compat_ds_trigger_strength = kTrigStrVals[std::clamp(edit_ds_trig_str_idx, 0, 4)];
-                    cand.compat_ds_trigger_rumble = kTriVals[std::clamp(edit_ds_trig_rumb_idx, 0, 2)];
-                    cand.compat_ds_sdl = kTriVals[std::clamp(edit_ds_sdl_idx, 0, 2)];
-                    cand.compat_ds_touchpad = kTriVals[std::clamp(edit_touchpad_idx, 0, 2)];
-                    cand.compat_ds_speaker = kSpeakerVals[std::clamp(edit_ds_speaker_idx, 0, 3)];
-                    cand.compat_ds_bt_speaker = kTriVals[std::clamp(edit_ds_bt_spk_idx, 0, 2)];
-                    cand.compat_ds_police_radio = kTriVals[std::clamp(edit_ds_radio_idx, 0, 2)];
-                    cand.compat_ds_speaker_gain_db = std::clamp(edit_ds_gain, -12, 12);
-                    cand.compat_ds_lightbar = kLedVals[std::clamp(edit_ds_lightbar_idx, 0, 2)];
-                    cand.compat_ds_ps5_feel = kTriVals[std::clamp(edit_ds_feel_idx, 0, 2)];
-                    cand.compat_xbox_led = kLedVals[std::clamp(edit_xbox_led_idx, 0, 2)];
-                    cand.compat_achievements = kTriVals[std::clamp(edit_ach_idx, 0, 2)];
-                    cand.compat_achievement_toasts = kTriVals[std::clamp(edit_ach_toast_idx, 0, 2)];
-                    cand.compat_fsr_path = edit_fsr_path;
-                    cand.compat_xess_path = edit_xess_path;
-                    cand.compat_dlss_path = edit_dlss_path;
-                    cand.compat_mfg_unlocker = edit_mfg_unlocker;
-                    cand.compat_shader_replace = edit_shader_replace;
-                    cand.compat_custom_env = edit_custom_env;
-                    cand.compat_ui_scale = kUiScaleVals[std::clamp(edit_ui_scale_idx, 0, 5)];
-                    cand.compat_auto_minimize = edit_auto_min;
-                    cand.compat_remember_window = edit_rem_win;
-
-                    save_candidate(std::move(cand), "Settings saved");
-                }
-                ImGui::EndDisabled();
                 ImGui::EndGroup();
             } else if (active_tab == TopTab::kSaves) {
                 const std::filesystem::path saves_root_base = is_compat
@@ -5445,6 +5445,24 @@ int main(int argc, char** argv) {
             ImGui::PopFont();
         }
 
+        // Settings auto-save: build the candidate config from the editors and
+        // save once edits settle briefly. The Save button is gone.
+        if (!is_running && !show_setup_screen) {
+            static bool settings_save_pending = false;
+            static double settings_save_due = 0.0;
+            lilith::LauncherConfig pending_cand = build_settings_candidate();
+            if (lilith::SerializeConfig(pending_cand) != lilith::SerializeConfig(cfg)) {
+                if (!settings_save_pending) {
+                    settings_save_pending = true;
+                    settings_save_due = ImGui::GetTime() + 0.35;
+                } else if (ImGui::GetTime() >= settings_save_due) {
+                    save_candidate(std::move(pending_cand), "Settings saved");
+                    settings_save_pending = false;
+                }
+            } else {
+                settings_save_pending = false;
+            }
+        }
         ImGui::End();
         ImGui::Render();
 

@@ -304,6 +304,59 @@ std::string QuoteArg(std::string_view arg) {
     return out;
 }
 
+bool HasFsrLoader(const std::filesystem::path& dir) {
+    std::error_code ec;
+    return !dir.empty() &&
+           std::filesystem::is_regular_file(dir / "amd_fidelityfx_loader_dx12.dll", ec) && !ec;
+}
+
+// Finds the folder that holds AMD's PC FSR runtime (amd_fidelityfx_loader_dx12.dll).
+// Used when the launcher's FSR path field is empty.
+std::string FindFsrRuntimeDir(const LauncherConfig& cfg) {
+    auto exeDir = [](const std::string& exe) {
+        return exe.empty() ? std::filesystem::path{} : std::filesystem::path(exe).parent_path();
+    };
+    const auto runnerDir = exeDir(cfg.runner_path);
+    const auto pkgDir = std::filesystem::path(cfg.package_dir);
+    std::vector<std::filesystem::path> candidates;
+    auto add = [&](const std::filesystem::path& p) {
+        if (!p.empty()) candidates.push_back(p);
+    };
+    add(runnerDir);
+    add(runnerDir / "fsr");
+    add(pkgDir);
+    add(pkgDir / "fsr");
+#if defined(_WIN32)
+    wchar_t mod[MAX_PATH] = {};
+    const DWORD n = GetModuleFileNameW(nullptr, mod, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        const auto appDir = std::filesystem::path(mod).parent_path();
+        add(appDir);
+        add(appDir / "fsr");
+    }
+#endif
+    for (const auto& c : candidates) {
+        if (HasFsrLoader(c)) return c.string();
+    }
+    // One level of siblings beside the game folder or runner folder: a
+    // sibling "<name>/fsr" carrying the loader is accepted.
+    auto scanSiblings = [&](const std::filesystem::path& base) -> std::string {
+        std::error_code ec;
+        if (base.empty() || !std::filesystem::is_directory(base, ec) || ec) return {};
+        for (const auto& entry : std::filesystem::directory_iterator(base, ec)) {
+            if (ec) break;
+            std::error_code ec2;
+            if (!entry.is_directory(ec2) || ec2) continue;
+            if (HasFsrLoader(entry.path() / "fsr")) return (entry.path() / "fsr").string();
+            if (HasFsrLoader(entry.path())) return entry.path().string();
+        }
+        return {};
+    };
+    if (const auto d = scanSiblings(pkgDir.parent_path()); !d.empty()) return d;
+    if (const auto d = scanSiblings(runnerDir.parent_path()); !d.empty()) return d;
+    return {};
+}
+
 }  // namespace
 
 const std::vector<EnvMappingRow>& GetEnvMappingTable() {
@@ -451,6 +504,8 @@ EnvBuildResult BuildChildEnvironment(
         emit_bool("BWCOMPAT_NO_MODS", cfg.compat_no_mods);
         if (!cfg.compat_fsr_path.empty()) {
             result.env.emplace_back("BWCOMPAT_FSR_PATH", cfg.compat_fsr_path);
+        } else if (const std::string fsr_dir = FindFsrRuntimeDir(cfg); !fsr_dir.empty()) {
+            result.env.emplace_back("BWCOMPAT_FSR_PATH", fsr_dir);
         }
         if (!cfg.compat_xess_path.empty()) {
             result.env.emplace_back("BWCOMPAT_XESS_PATH", cfg.compat_xess_path);
