@@ -58,6 +58,7 @@ std::string UtcNowCompact() {
     return buf;
 }
 
+#if defined(_WIN32)
 std::string VendorName(unsigned int vendor_id) {
     switch (vendor_id) {
         case 0x10DE: return "NVIDIA";
@@ -72,6 +73,7 @@ std::string VendorName(unsigned int vendor_id) {
         }
     }
 }
+#endif
 
 constexpr unsigned long long kNeedCommitBytes = 24ULL * 1024ULL * 1024ULL * 1024ULL;
 constexpr unsigned long long kLowDiskBytes = 2ULL * 1024ULL * 1024ULL * 1024ULL;
