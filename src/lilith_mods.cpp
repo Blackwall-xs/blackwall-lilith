@@ -659,11 +659,6 @@ bool InsideModsDir(const std::filesystem::path& mods_dir, const std::filesystem:
     return true;
 }
 
-std::string ModKey(const std::filesystem::path& mod_path, bool is_dir) {
-    (void)is_dir;
-    return StripDisabledSuffix(mod_path.filename().string());
-}
-
 std::filesystem::path ModManifestPath(const std::filesystem::path& mod_path, bool is_dir, const std::filesystem::path& mods_dir) {
     if (is_dir) return mod_path / "lilith-mod.json";
     return mods_dir / (mod_path.filename().string() + ".mod.json");
