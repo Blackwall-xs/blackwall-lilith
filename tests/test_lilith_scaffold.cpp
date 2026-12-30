@@ -1515,6 +1515,78 @@ int main() {
         SX_REQUIRE(has_key(clean_env, "SIXM_LAUNCH_JOIN"));
     }
 
+    // #4 Settings row metadata, inverted upscaler label warning, hardware-matched preset.
+    {
+        const lilith::SettingRowMeta* up = lilith::FindSettingRowMeta("s_up");
+        SX_REQUIRE(up != nullptr && up->restart && up->reset_to == 0);
+        const lilith::SettingRowMeta* fcap = lilith::FindSettingRowMeta("##s_fcap");
+        SX_REQUIRE(fcap != nullptr && !fcap->restart && fcap->reset_to == -1);
+        const lilith::SettingRowMeta* rwin = lilith::FindSettingRowMeta("s_rwin");
+        SX_REQUIRE(rwin != nullptr && rwin->reset_to == 1);
+        SX_REQUIRE(lilith::FindSettingRowMeta("##ov_texture_quality") == nullptr);
+        SX_REQUIRE(lilith::FindSettingRowMeta(nullptr) == nullptr);
+
+        SX_REQUIRE(lilith::IsUpscalerModeHighCost("quality"));
+        SX_REQUIRE(lilith::IsUpscalerModeHighCost("ultra quality"));
+        SX_REQUIRE(lilith::IsUpscalerModeHighCost("native"));
+        SX_REQUIRE(!lilith::IsUpscalerModeHighCost("performance"));
+        SX_REQUIRE(!lilith::IsUpscalerModeHighCost("balanced"));
+        SX_REQUIRE(!lilith::IsUpscalerModeHighCost("auto"));
+
+        const double gib = 1024.0 * 1024.0 * 1024.0;
+        lilith::HardwareInfo low;
+        low.cpu_threads = 4;
+        low.ram_bytes = static_cast<unsigned long long>(8 * gib);
+        low.vram_bytes = static_cast<unsigned long long>(6 * gib);
+        low.os_build = 26100;
+        SX_REQUIRE(lilith::RecommendPresetForHardware(low) == "max-fps");
+        lilith::HardwareInfo mid;
+        mid.cpu_threads = 8;
+        mid.ram_bytes = static_cast<unsigned long long>(16 * gib);
+        mid.vram_bytes = static_cast<unsigned long long>(8 * gib);
+        mid.os_build = 26100;
+        SX_REQUIRE(lilith::RecommendPresetForHardware(mid) == "performance");
+        lilith::HardwareInfo good;
+        good.cpu_threads = 16;
+        good.ram_bytes = static_cast<unsigned long long>(32 * gib);
+        good.vram_bytes = static_cast<unsigned long long>(12 * gib);
+        good.os_build = 26100;
+        SX_REQUIRE(lilith::RecommendPresetForHardware(good) == "quality");
+        lilith::HardwareInfo old_win = good;
+        old_win.os_build = 22631;
+        SX_REQUIRE(lilith::RecommendPresetForHardware(old_win) == "balanced");
+        lilith::HardwareInfo top;
+        top.cpu_threads = 24;
+        top.ram_bytes = static_cast<unsigned long long>(64 * gib);
+        top.vram_bytes = static_cast<unsigned long long>(24 * gib);
+        top.os_build = 26100;
+        SX_REQUIRE(lilith::RecommendPresetForHardware(top) == "max-quality");
+        SX_REQUIRE(lilith::RecommendPresetForHardware(lilith::HardwareInfo{}) == "balanced");
+
+        lilith::LauncherConfig hw_cfg;
+        hw_cfg.compat_console = "series-s";
+        lilith::HardwareInfo nv = good;
+        nv.gpu_vendor_id = 0x10DE;
+        lilith::ApplyHardwareMatchedPreset(hw_cfg, nv);
+        SX_REQUIRE(hw_cfg.compat_upscaler == "dlss");
+        SX_REQUIRE(hw_cfg.compat_upscaler_mode == "quality");
+        SX_REQUIRE(hw_cfg.compat_console == "series-s");
+        lilith::LauncherConfig amd_cfg;
+        lilith::HardwareInfo amd = low;
+        amd.gpu_vendor_id = 0x1002;
+        lilith::ApplyHardwareMatchedPreset(amd_cfg, amd);
+        SX_REQUIRE(amd_cfg.compat_upscaler == "fsr");
+        SX_REQUIRE(amd_cfg.compat_upscaler_mode == "performance");
+        SX_REQUIRE(amd_cfg.compat_console == "series-x");
+
+        const lilith::HardwareInfo probed = lilith::ProbeHardwareInfo();
+        SX_REQUIRE(probed.cpu_threads > 0);
+#if defined(_WIN32)
+        SX_REQUIRE(probed.ram_bytes > 0);
+        SX_REQUIRE(probed.os_build > 0);
+#endif
+    }
+
     std::cout << "[test_lilith_scaffold] PASSED (" << banner << ")\n";
     {
         // One launcher per profile: same path gives the same mutex name,

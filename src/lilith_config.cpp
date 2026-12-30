@@ -9,6 +9,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -1570,6 +1571,236 @@ int CountNonDefaultCompatSettings(const LauncherConfig& cfg) {
     n += static_cast<int>(cfg.compat_engine_overrides.size());
     if (cfg.frame_cap != d.frame_cap) ++n;
     return n;
+}
+
+namespace {
+
+struct RowMetaEntry {
+    const char* id;
+    bool restart;
+    int reset_to;
+};
+
+// Settings rows metadata (#4). Index in reset_to for combo/seg rows, the
+// default value for toggle/int/slider rows, -1 when the row has no default.
+constexpr RowMetaEntry kRowMetaTable[] = {
+    // Graphics
+    {"s_cprof", true, -1},
+    {"s_up", true, 0},
+    {"##s_upm", true, 0},
+    {"##s_dlssp", true, 0},
+    {"##s_rrp", true, 0},
+    {"##s_rrm", true, 0},
+    {"##s_i8", true, 0},
+    {"s_i8fg", true, 0},
+    {"##s_sh", true, 0},
+    {"s_shp", true, 0},
+    {"s_fg", true, 0},
+    {"s_fgi", true, 0},
+    {"s_rr", true, 0},
+    {"s_mrt", true, 0},
+    {"s_nr", true, 0},
+    {"s_nrs", true, 0},
+    {"##s_nri", true, 10},
+    {"##s_nrst", true, 10},
+    {"##s_nrt", true, 0},
+    {"##s_nrsk", true, 0},
+    {"##s_exp", true, 4},
+    {"s_fw", true, 0},
+    {"##s_fwr", true, 2},
+    {"s_tex", true, 0},
+    {"s_aniso", true, 0},
+    {"s_frefl", true, 0},
+    {"s_slight", true, 0},
+    {"##s_draw", true, 0},
+    {"##s_crowd", true, 0},
+    {"##s_traf", true, 0},
+    {"s_mb", true, 0},
+    {"##s_mbl", true, 0},
+    {"##s_mbs", true, 0},
+    {"##s_taa", true, 0},
+    {"s_taaoff", true, 0},
+    {"##s_scmode", true, 0},
+    {"s_ttess", true, 0},
+    {"s_dof", true, 0},
+    {"s_vig", true, 0},
+    {"s_avig", true, 0},
+    {"s_dedg", true, 0},
+    {"s_haze", true, 0},
+    {"##s_yel", true, 0},
+    {"s_sfix", true, 0},
+    {"s_afol", true, 0},
+    // Display
+    {"##s_res", true, 0},
+    {"s_disp", true, 0},
+    {"s_vsync", true, 0},
+    {"s_tear", true, 0},
+    {"##s_fcap", false, -1},
+    {"s_pace", false, 0},
+    {"##s_sync", false, 0},
+    {"##s_gamma", true, -1},
+    {"s_hdr", true, 0},
+    {"##s_hdrpw", true, 0},
+    {"##s_hdrpk", true, 0},
+    {"##s_hdrblk", true, -1},
+    {"##s_hdrbr", true, -1},
+    {"s_uw", true, 0},
+    {"s_ref", true, 0},
+    {"s_pov", false, 0},
+    {"s_palert", false, 0},
+    {"##s_pscl", false, 0},
+    {"##s_pop", false, 0},
+    {"##s_pcrn", false, 0},
+    {"##s_ovth", false, 0},
+    {"s_hban", false, 0},
+    // Controls and audio
+    {"s_mnk", true, 0},
+    {"b_naim", true, 0},
+    {"b_invy", true, 0},
+    {"b_mm", true, 0},
+    {"b_whl", true, 0},
+    {"b_prm", true, 0},
+    {"b_act", true, 0},
+    {"b_apl", true, 0},
+    {"b_kbd", true, 0},
+    {"b_ac", true, 0},
+    {"##b_gas", true, 0},
+    {"b_spr", true, 0},
+    {"b_byaw", true, 0},
+    {"b_tkl", true, 0},
+    {"s_hp", true, 0},
+    {"##s_abuf", true, 0},
+    {"s_amm", true, 0},
+    {"s_hap", true, 0},
+    {"s_trg", true, 0},
+    {"##s_tstr", true, 0},
+    {"s_trmb", true, 0},
+    {"s_dsdl", true, 0},
+    {"s_tp", true, 0},
+    {"##s_dspk", true, 0},
+    {"s_btsp", true, 0},
+    {"s_prad", true, 0},
+    {"##s_dsgn", true, 0},
+    {"s_dsl", true, 0},
+    {"s_dsf", true, 0},
+    {"s_xled", true, 0},
+    // Game
+    {"s_cr", true, 0},
+    {"##s_lang", true, 0},
+    {"s_fp", true, 0},
+    {"##s_fpfov", true, 0},
+    {"s_rain", true, 0},
+    {"s_wfix", true, 0},
+    {"s_ach", true, 0},
+    {"s_acht", true, 0},
+    // Launcher
+    {"##s_uilang", false, 0},
+    {"##s_uiscl", false, 0},
+    {"s_amin", false, 0},
+    {"s_rwin", false, 1},
+    // Advanced
+    {"##s_pw", true, 0},
+    {"s_prep", true, 0},
+    {"##s_subw", true, 0},
+    {"s_lazyp", true, 0},
+    {"s_async", true, 0},
+    {"s_lp", true, 0},
+    {"s_gpuup", true, 0},
+    {"s_dred", true, 0},
+    {"s_nomod", true, 0},
+    {"##s_cachegb", true, 0},
+    {"##s_strb", true, 0},
+    {"##s_cardb", true, 0},
+    {"##s_kmips", true, 0},
+    {"##s_dsgb", true, 0},
+    {"s_sm", false, 0},
+    {"s_asr", false, 1},
+};
+
+}  // namespace
+
+const SettingRowMeta* FindSettingRowMeta(const char* id) {
+    if (id == nullptr) return nullptr;
+    for (const auto& e : kRowMetaTable) {
+        if (std::strcmp(e.id, id) == 0) {
+            static thread_local SettingRowMeta out;
+            out.id = e.id;
+            out.restart = e.restart;
+            out.reset_to = e.reset_to;
+            return &out;
+        }
+    }
+    return nullptr;
+}
+
+bool IsUpscalerModeHighCost(std::string_view mode) {
+    return mode == "native" || mode == "quality" || mode == "ultra quality";
+}
+
+HardwareInfo ProbeHardwareInfo() {
+    HardwareInfo hw;
+#if defined(_WIN32)
+    SYSTEM_INFO si{};
+    GetSystemInfo(&si);
+    hw.cpu_threads = static_cast<int>(si.dwNumberOfProcessors);
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof(ms);
+    if (GlobalMemoryStatusEx(&ms)) {
+        hw.ram_bytes = static_cast<unsigned long long>(ms.ullTotalPhys);
+    }
+    DWORD build = 0;
+    char buf[32] = {};
+    DWORD size = sizeof(buf);
+    static constexpr char kBuildKey[] = R"(SOFTWARE\Microsoft\Windows NT\CurrentVersion)";
+    if (RegGetValueA(HKEY_LOCAL_MACHINE, kBuildKey, "CurrentBuildNumber", RRF_RT_REG_SZ,
+                     nullptr, buf, &size) == ERROR_SUCCESS) {
+        build = static_cast<DWORD>(std::strtoul(buf, nullptr, 10));
+    }
+    hw.os_build = static_cast<unsigned int>(build);
+#else
+    const unsigned threads = std::thread::hardware_concurrency();
+    hw.cpu_threads = static_cast<int>(threads);
+#endif
+    return hw;
+}
+
+std::string RecommendPresetForHardware(const HardwareInfo& hw) {
+    const double gib = 1024.0 * 1024.0 * 1024.0;
+    const double ram_gb = static_cast<double>(hw.ram_bytes) / gib;
+    const double vram_gb = static_cast<double>(hw.vram_bytes) / gib;
+    if (hw.cpu_threads <= 0 && hw.ram_bytes == 0 && hw.vram_bytes == 0) return "balanced";
+    std::string tier;
+    if (hw.vram_bytes == 0) {
+        // No GPU data yet: decide from CPU and RAM only.
+        if (hw.cpu_threads > 0 && hw.cpu_threads < 6) return "performance";
+        if (hw.ram_bytes > 0 && ram_gb < 12.0) return "performance";
+        return "balanced";
+    }
+    if (vram_gb < 8.0 || (hw.ram_bytes > 0 && ram_gb < 12.0) || (hw.cpu_threads > 0 && hw.cpu_threads < 6)) {
+        tier = "max-fps";
+    } else if (vram_gb < 10.0 || (hw.ram_bytes > 0 && ram_gb < 16.0)) {
+        tier = "performance";
+    } else if (vram_gb < 12.0) {
+        tier = "balanced";
+    } else if (vram_gb < 16.0) {
+        tier = "quality";
+    } else {
+        tier = "max-quality";
+    }
+    // Pre-24H2 builds (before 26100) step one tier down, never below performance.
+    if (hw.os_build != 0 && hw.os_build < 26100) {
+        if (tier == "max-quality") tier = "quality";
+        else if (tier == "quality") tier = "balanced";
+        else if (tier == "balanced") tier = "performance";
+    }
+    return tier;
+}
+
+void ApplyHardwareMatchedPreset(LauncherConfig& cfg, const HardwareInfo& hw) {
+    if (hw.gpu_vendor_id == 0x10DE) cfg.compat_upscaler = "dlss";
+    else if (hw.gpu_vendor_id == 0x8086) cfg.compat_upscaler = "xess";
+    else if (hw.gpu_vendor_id == 0x1002) cfg.compat_upscaler = "fsr";
+    ApplyCompatibilityPreset(cfg, RecommendPresetForHardware(hw));
 }
 
 }  // namespace lilith

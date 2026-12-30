@@ -725,10 +725,72 @@ void DrawChip(ImDrawList* dl, ImVec2 pos, const char* text, std::uint32_t col, I
     if (out_w != nullptr) *out_w = w;
 }
 
-void DrawSettingRowHeader(const char* title, const char* desc, float wrap_w, FontSet& fonts, float s) {
+void DrawSettingRowHeader(const char* title, const char* desc, float wrap_w, FontSet& fonts, float s,
+                          const char* badge = nullptr, const char* gpu_tag = nullptr, const char* vram_tag = nullptr,
+                          bool show_reset = false, bool* reset_clicked = nullptr, const char* row_id = nullptr) {
+    const ImVec2 tpos = ImGui::GetCursorScreenPos();
     ImGui::PushFont(fonts.body_bold);
+    const float title_w = ImGui::CalcTextSize(title).x;
     ImGui::TextColored(Rgba(kColWhite), "%s", title);
     ImGui::PopFont();
+    if (badge != nullptr || gpu_tag != nullptr || vram_tag != nullptr || show_reset) {
+        const ImVec2 after_title = ImGui::GetCursorPos();
+        const float limit_x = tpos.x + wrap_w + 10.0f * s;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        float bx = tpos.x + title_w + 10.0f * s;
+        const float by = tpos.y + 2.0f * s;
+        float w = 0.0f;
+        if (badge != nullptr) {
+            const bool is_restart = (std::strcmp(badge, "Restart") == 0);
+            const char* badge_lbl = lilith::i18n::Tr(badge);
+            ImGui::PushFont(fonts.small);
+            const float bw = ImGui::CalcTextSize(badge_lbl).x + 20.0f * s;
+            ImGui::PopFont();
+            if (bx + bw <= limit_x || bx == tpos.x + title_w + 10.0f * s) {
+                DrawChip(dl, ImVec2(bx, by), badge_lbl, is_restart ? kColWarn : kColInfo, fonts.small, s, &w);
+                bx += w + 6.0f * s;
+            }
+        }
+        if (gpu_tag != nullptr || vram_tag != nullptr) {
+            char tag[96];
+            std::snprintf(tag, sizeof(tag), "GPU %s", lilith::i18n::Tr(gpu_tag != nullptr ? gpu_tag : "Low"));
+            ImGui::PushFont(fonts.small);
+            const float tw = ImGui::CalcTextSize(tag).x + 20.0f * s;
+            ImGui::PopFont();
+            if (bx + tw <= limit_x) {
+                DrawChip(dl, ImVec2(bx, by), tag, kColTextMuted, fonts.small, s, &w);
+                bx += w + 6.0f * s;
+            }
+            std::snprintf(tag, sizeof(tag), "VRAM %s", lilith::i18n::Tr(vram_tag != nullptr ? vram_tag : "Low"));
+            ImGui::PushFont(fonts.small);
+            const float vw = ImGui::CalcTextSize(tag).x + 20.0f * s;
+            ImGui::PopFont();
+            if (bx + vw <= limit_x) {
+                DrawChip(dl, ImVec2(bx, by), tag, kColTextMuted, fonts.small, s, &w);
+                bx += w + 6.0f * s;
+            }
+        }
+        if (show_reset && reset_clicked != nullptr) {
+            ImGui::PushFont(fonts.small);
+            const char* rl = lilith::i18n::Tr("Reset");
+            const ImVec2 rs = ImGui::CalcTextSize(rl);
+            const float rw = rs.x + 20.0f * s;
+            ImGui::PopFont();
+            if (bx + rw <= limit_x + 64.0f * s) {
+                ImGui::PushID(row_id != nullptr ? row_id : title);
+                ImGui::PushID("row_reset");
+                ImGui::SetCursorScreenPos(ImVec2(bx, by));
+                ImGui::PushFont(fonts.small);
+                if (ImGui::InvisibleButton("rb", ImVec2(rw, rs.y + 8.0f * s))) *reset_clicked = true;
+                const bool hov = ImGui::IsItemHovered();
+                ImGui::PopFont();
+                ImGui::PopID();
+                ImGui::PopID();
+                DrawChip(dl, ImVec2(bx, by), rl, hov ? kColWhite : kColCrimsonHot, fonts.small, s, &w);
+            }
+            ImGui::SetCursorPos(after_title);
+        }
+    }
     if (desc != nullptr && desc[0] != '\0') {
         ImGui::PushFont(fonts.small);
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_w);
@@ -3279,6 +3341,24 @@ int main(int argc, char** argv) {
                             if (save_candidate(std::move(cand), "Restored previous settings")) sync_editors_from_cfg();
                         }
                     }
+                    ImGui::SameLine(0.0f, 14.0f * s);
+                    if (DrawGhostPillButton("btn_hw_preset", Tr("Recommended for this PC"), ImVec2(206.0f * s, 32.0f * s), false, s, fonts.small)) {
+                        lilith::HardwareInfo hw = lilith::ProbeHardwareInfo();
+                        {
+                            std::lock_guard<std::mutex> lock(doctor_state.mutex);
+                            if (doctor_state.ready && doctor_state.report.valid) {
+                                hw.vram_bytes = doctor_state.report.dedicated_vram_bytes;
+                                hw.gpu_vendor_id = static_cast<unsigned int>(doctor_state.report.vendor_id);
+                            }
+                        }
+                        const std::string rec = lilith::RecommendPresetForHardware(hw);
+                        lilith::LauncherConfig cand = cfg;
+                        lilith::ApplyHardwareMatchedPreset(cand, hw);
+                        if (save_candidate(std::move(cand), (std::string("Recommended preset: ") + rec).c_str())) {
+                            sync_editors_from_cfg();
+                            show_toast((std::string(Tr("Recommended preset applied: ")) + rec).c_str(), kColOk);
+                        }
+                    }
                     ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
                 }
 
@@ -3374,9 +3454,14 @@ int main(int argc, char** argv) {
                         insp_vram = vram_imp ? vram_imp : "Minimal";
                     }
                 };
-                auto begin_row = [&](const char* title, const char* desc, float ctrl_w, float ctrl_h, float& out_ctrl_x, float& out_ctrl_y, float& out_next_y) {
+                auto begin_row = [&](const char* id, const char* title, const char* desc, const char* fps_i, const char* vram_i,
+                                     float ctrl_w, float ctrl_h, float& out_ctrl_x, float& out_ctrl_y, float& out_next_y,
+                                     bool modified = false, bool* reset_out = nullptr) {
                     const ImVec2 r0 = ImGui::GetCursorPos();
-                    DrawSettingRowHeader(Tr(title), Tr(desc), row_w - ctrl_w - 24.0f * s, fonts, s);
+                    const lilith::SettingRowMeta* meta = lilith::FindSettingRowMeta(id);
+                    const char* badge = (meta != nullptr) ? (meta->restart ? "Restart" : "Live") : nullptr;
+                    DrawSettingRowHeader(Tr(title), Tr(desc), row_w - ctrl_w - 24.0f * s, fonts, s,
+                                         badge, fps_i, vram_i, modified && reset_out != nullptr, reset_out, id);
                     const float hdr_end_y = ImGui::GetCursorPosY();
                     out_ctrl_x = r0.x + row_w - ctrl_w;
                     out_ctrl_y = r0.y + 4.0f * s;
@@ -3386,8 +3471,11 @@ int main(int argc, char** argv) {
                                      const char* const* labels, int count, int& idx, float ctrl_w = 240.0f,
                                      const char* fps_i = "Low", const char* vram_i = "Low") {
                     if (!matches_search(title, desc)) return false;
+                    const lilith::SettingRowMeta* meta = lilith::FindSettingRowMeta(id);
+                    const bool modified = meta != nullptr && meta->reset_to >= 0 && meta->reset_to < count && idx != meta->reset_to;
+                    bool do_reset = false;
                     float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                    begin_row(title, desc, ctrl_w * s, 38.0f * s, cx, cy, ny);
+                    begin_row(id, title, desc, fps_i, vram_i, ctrl_w * s, 38.0f * s, cx, cy, ny, modified, &do_reset);
                     std::vector<const char*> tr_labels;
                     tr_labels.reserve(static_cast<std::size_t>(count));
                     for (int i = 0; i < count; ++i) tr_labels.push_back(Tr(labels[i]));
@@ -3397,9 +3485,10 @@ int main(int argc, char** argv) {
                     const bool chg = ImGui::Combo(id, &idx, tr_labels.data(), count);
                     ImGui::PopFont();
                     track_hover(title, desc, fps_i, vram_i);
+                    if (do_reset) idx = meta->reset_to;
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
                     DrawHairlineDivider(row_w, s);
-                    return chg;
+                    return chg || do_reset;
                 };
                 auto seg_row = [&](const char* id, const char* title, const char* desc,
                                    const char* const* labels, int count, int& idx, float ctrl_w = 280.0f,
@@ -3419,12 +3508,16 @@ int main(int argc, char** argv) {
                         (std::max)(ctrl_w * s, (max_lbl_w + 26.0f * s) * static_cast<float>(count) + 8.0f * s),
                         ctrl_w * s,
                         row_w * 0.63f);
+                    const lilith::SettingRowMeta* meta = lilith::FindSettingRowMeta(id);
+                    const bool modified = meta != nullptr && meta->reset_to >= 0 && meta->reset_to < count && idx != meta->reset_to;
+                    bool do_reset = false;
                     float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                    begin_row(title, desc, eff_w, 40.0f * s, cx, cy, ny);
+                    begin_row(id, title, desc, fps_i, vram_i, eff_w, 40.0f * s, cx, cy, ny, modified, &do_reset);
                     ImGui::SetCursorPos(ImVec2(cx, cy));
                     const int prev = idx;
                     idx = DrawSegmentedControl(id, tr_labels.data(), count, idx, eff_w, 40.0f * s, s, fonts.small);
                     track_hover(title, desc, fps_i, vram_i);
+                    if (do_reset) idx = meta->reset_to;
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
                     DrawHairlineDivider(row_w, s);
                     return idx != prev;
@@ -3432,19 +3525,26 @@ int main(int argc, char** argv) {
                 auto toggle_row = [&](const char* id, const char* title, const char* desc, bool& val,
                                       const char* fps_i = "Low", const char* vram_i = "Low") {
                     if (!matches_search(title, desc)) return false;
+                    const lilith::SettingRowMeta* meta = lilith::FindSettingRowMeta(id);
+                    const bool modified = meta != nullptr && meta->reset_to >= 0 && (val ? 1 : 0) != meta->reset_to;
+                    bool do_reset = false;
                     float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                    begin_row(title, desc, 54.0f * s, 28.0f * s, cx, cy, ny);
+                    begin_row(id, title, desc, fps_i, vram_i, 54.0f * s, 28.0f * s, cx, cy, ny, modified, &do_reset);
                     ImGui::SetCursorPos(ImVec2(cx, cy));
                     const bool chg = DrawCapsuleToggle(id, &val, s);
                     track_hover(title, desc, fps_i, vram_i);
+                    if (do_reset) val = meta->reset_to != 0;
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
                     DrawHairlineDivider(row_w, s);
-                    return chg;
+                    return chg || do_reset;
                 };
                 auto int_row = [&](const char* id, const char* title, const char* desc, int& val, int lo, int hi) {
                     if (!matches_search(title, desc)) return false;
+                    const lilith::SettingRowMeta* meta = lilith::FindSettingRowMeta(id);
+                    const bool modified = meta != nullptr && meta->reset_to >= lo && meta->reset_to <= hi && val != meta->reset_to;
+                    bool do_reset = false;
                     float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                    begin_row(title, desc, 168.0f * s, 38.0f * s, cx, cy, ny);
+                    begin_row(id, title, desc, "Varies", "Varies", 168.0f * s, 38.0f * s, cx, cy, ny, modified, &do_reset);
                     ImGui::SetCursorPos(ImVec2(cx, cy));
                     ImGui::PushFont(fonts.body);
                     ImGui::SetNextItemWidth(168.0f * s);
@@ -3452,25 +3552,30 @@ int main(int argc, char** argv) {
                     if (chg) val = std::clamp(val, lo, hi);
                     ImGui::PopFont();
                     track_hover(title, desc, "Varies", "Varies");
+                    if (do_reset) val = meta->reset_to;
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
                     DrawHairlineDivider(row_w, s);
-                    return chg;
+                    return chg || do_reset;
                 };
 
                 auto slider_row = [&](const char* id, const char* title, const char* desc, int& val, int lo, int hi, const char* fmt = "%d",
                                       const char* fps_i = "Low", const char* vram_i = "Low") {
                     if (!matches_search(title, desc)) return false;
+                    const lilith::SettingRowMeta* meta = lilith::FindSettingRowMeta(id);
+                    const bool modified = meta != nullptr && meta->reset_to >= lo && meta->reset_to <= hi && val != meta->reset_to;
+                    bool do_reset = false;
                     float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                    begin_row(title, desc, 232.0f * s, 38.0f * s, cx, cy, ny);
+                    begin_row(id, title, desc, fps_i, vram_i, 232.0f * s, 38.0f * s, cx, cy, ny, modified, &do_reset);
                     ImGui::SetCursorPos(ImVec2(cx, cy));
                     ImGui::PushFont(fonts.body);
                     ImGui::SetNextItemWidth(232.0f * s);
                     const bool chg = ImGui::SliderInt(id, &val, lo, hi, fmt);
                     ImGui::PopFont();
                     track_hover(title, desc, fps_i, vram_i);
+                    if (do_reset) val = meta->reset_to;
                     ImGui::SetCursorPos(ImVec2(0.0f, ny));
                     DrawHairlineDivider(row_w, s);
-                    return chg;
+                    return chg || do_reset;
                 };
                 auto path_picker_row = [&](const char* id_btn, const char* id_in, const char* title, char* buf, std::size_t bsz, FolderDialogState* dlg) {
                     if (!matches_search(title, buf)) return;
@@ -3513,6 +3618,15 @@ int main(int argc, char** argv) {
                     }
                     seg_row("s_up", "Upscaling", "Game Default (TAAU), DLSS, FSR, or XeSS (BWCOMPAT_UPSCALER).", kUpLabels, 4, edit_up_idx, 400.0f, "High", "Moderate");
                     combo_row("##s_upm", "Upscaling mode", "Internal render scale preset (BWCOMPAT_UPSCALER_SCALE).", kUpModeLabels, 7, edit_up_mode_idx, 250.0f, "High", "Moderate");
+                    if (lilith::IsUpscalerModeHighCost(kUpModeVals[std::clamp(edit_up_mode_idx, 0, 6)])) {
+                        ImGui::PushFont(fonts.small);
+                        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + row_w);
+                        ImGui::TextColored(Rgba(kColWarn), "%s",
+                                           Tr("Labels are inverted for cost: Quality and Native use more GPU and VRAM than Performance. Pick Performance or Balanced if FPS is low."));
+                        ImGui::PopTextWrapPos();
+                        ImGui::PopFont();
+                        ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
+                    }
                     combo_row("##s_dlssp", "DLSS model preset", "DLSS Super Resolution model preset A..M (BWCOMPAT_DLSS_PRESET).", kPresetLabels, 10, edit_dlss_preset_idx, 180.0f, "Moderate", "Low");
                     combo_row("##s_rrp", "RR preset", "DLSS Ray Reconstruction model preset A..M (BWCOMPAT_DLSS_RR_PRESET).", kPresetLabels, 10, edit_rr_preset_idx, 180.0f, "Moderate", "Moderate");
                     combo_row("##s_rrm", "RR render scale", "Separate render scale while Ray Reconstruction is active (BWCOMPAT_DLSS_RR_SCALE).", kUpModeLabels, 7, edit_rr_mode_idx, 250.0f, "High", "Moderate");
@@ -3692,7 +3806,7 @@ int main(int argc, char** argv) {
                     }
                     if (matches_search("Game folder", cfg.package_dir.c_str())) {
                         float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                        begin_row("Game folder", cfg.package_dir.empty() ? "No package selected yet." : cfg.package_dir.c_str(), 154.0f * s, 40.0f * s, cx, cy, ny);
+                        begin_row("s_game_folder", "Game folder", cfg.package_dir.empty() ? "No package selected yet." : cfg.package_dir.c_str(), "None", "None", 154.0f * s, 40.0f * s, cx, cy, ny);
                         ImGui::SetCursorPos(ImVec2(cx, cy));
                         if (DrawGhostPillButton("s_browse", Tr("Browse..."), ImVec2(154.0f * s, 40.0f * s), false, s, fonts.small)) {
                             SDL_ShowOpenFolderDialog(OnFolderDialogResult, &folder_dialog, window,
@@ -3719,7 +3833,7 @@ int main(int argc, char** argv) {
                     }
                     if (matches_search("Engines", "Switch between Blackwall Core and Compatibility.")) {
                         float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                        begin_row("Engines", is_compat ? "Active: Blackwall Compatibility" : "Active: Blackwall Core", 170.0f * s, 40.0f * s, cx, cy, ny);
+                        begin_row("s_engines", "Engines", is_compat ? "Active: Blackwall Compatibility" : "Active: Blackwall Core", "None", "None", 170.0f * s, 40.0f * s, cx, cy, ny);
                         ImGui::SetCursorPos(ImVec2(cx, cy));
                         if (DrawGhostPillButton("s_eng_jump", Tr("Switch Engine"), ImVec2(170.0f * s, 40.0f * s), false, s, fonts.small)) {
                             show_engine_picker = true;
@@ -3737,7 +3851,7 @@ int main(int argc, char** argv) {
                                       static_cast<unsigned long long>(mins / 60ULL),
                                       static_cast<unsigned long long>(mins % 60ULL));
                         float cx = 0.0f, cy = 0.0f, ny = 0.0f;
-                        begin_row("Total playtime", pt_txt, 140.0f * s, 38.0f * s, cx, cy, ny);
+                        begin_row("s_ptime", "Total playtime", pt_txt, "None", "None", 140.0f * s, 38.0f * s, cx, cy, ny);
                         ImGui::SetCursorPos(ImVec2(cx, cy));
                         if (DrawGhostPillButton("s_pt_rst", Tr("Reset"), ImVec2(140.0f * s, 38.0f * s), false, s, fonts.small)) {
                             lilith::ResetPlaytimeSeconds(cfg.data_root);
@@ -4184,7 +4298,6 @@ int main(int argc, char** argv) {
                 }
 
                 ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
-                ImGui::BeginDisabled(is_running);
                 ImGui::EndGroup();
             } else if (active_tab == TopTab::kSaves) {
                 const std::filesystem::path saves_root_base = is_compat
