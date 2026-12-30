@@ -164,19 +164,6 @@ int PreflightDismissedCount(std::string_view dismissed_csv) {
 
 std::vector<PreflightItem> EvaluatePreflight(const PreflightInputs& in) {
     std::vector<PreflightItem> items;
-    auto add = [&](std::string id, std::string title, std::string detail, PreflightStatus st,
-                   bool dismissible, std::string action = "", std::string cmd = "") {
-        PreflightItem it;
-        it.id = std::move(id);
-        it.title = std::move(title);
-        it.detail = std::move(detail);
-        it.status = st;
-        it.dismissible = dismissible;
-        it.action = std::move(action);
-        it.copy_command = std::move(cmd);
-        items.push_back(std::move(it));
-    };
-
     // ReBAR / GPU upload heap.
     {
         PreflightItem it;
