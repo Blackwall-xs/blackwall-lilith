@@ -310,6 +310,8 @@ bool HasFsrLoader(const std::filesystem::path& dir) {
            std::filesystem::is_regular_file(dir / "amd_fidelityfx_loader_dx12.dll", ec) && !ec;
 }
 
+}  // namespace
+
 // Finds the folder that holds AMD's PC FSR runtime (amd_fidelityfx_loader_dx12.dll).
 // Used when the launcher's FSR path field is empty.
 std::string FindFsrRuntimeDir(const LauncherConfig& cfg) {
@@ -356,8 +358,6 @@ std::string FindFsrRuntimeDir(const LauncherConfig& cfg) {
     if (const auto d = scanSiblings(runnerDir.parent_path()); !d.empty()) return d;
     return {};
 }
-
-}  // namespace
 
 const std::vector<EnvMappingRow>& GetEnvMappingTable() {
     static const std::vector<EnvMappingRow> kTable = {

@@ -2576,5 +2576,33 @@ int main() {
 #endif
     }
 
+    // AMD FidelityFX runtime discovery next to runner/package/launcher.
+    {
+        TempDirGuard fsr_guard("fsr_detect");
+        lilith::LauncherConfig fcfg;
+        fcfg.engine = "compatibility";
+        fcfg.runner_path = (fsr_guard.path / "runner" / "bwcompat.exe").string();
+        fcfg.package_dir = (fsr_guard.path / "game").string();
+        std::filesystem::create_directories(fsr_guard.path / "game");
+        SX_REQUIRE(lilith::FindFsrRuntimeDir(fcfg).empty());
+        WriteTextFile(fsr_guard.path / "runner" / "fsr" / "amd_fidelityfx_loader_dx12.dll", "x");
+        const std::filesystem::path runner_fsr = fsr_guard.path / "runner" / "fsr";
+        SX_REQUIRE(std::filesystem::path(lilith::FindFsrRuntimeDir(fcfg)) == runner_fsr);
+        auto env_for_cfg = [&](const lilith::LauncherConfig& c) {
+            const auto env_res = lilith::BuildChildEnvironment(c, {});
+            for (const auto& kv : env_res.env) {
+                if (kv.first == "BWCOMPAT_FSR_PATH") return kv.second;
+            }
+            return std::string();
+        };
+        SX_REQUIRE(env_for_cfg(fcfg) == runner_fsr.string());
+        std::filesystem::remove_all(runner_fsr);
+        WriteTextFile(fsr_guard.path / "game" / "fsr" / "amd_fidelityfx_loader_dx12.dll", "x");
+        SX_REQUIRE(std::filesystem::path(lilith::FindFsrRuntimeDir(fcfg)) == fsr_guard.path / "game" / "fsr");
+        // An explicit path still wins over discovery.
+        fcfg.compat_fsr_path = "C:\\Custom\\fsr";
+        SX_REQUIRE(env_for_cfg(fcfg) == "C:\\Custom\\fsr");
+    }
+
     return 0;
 }
