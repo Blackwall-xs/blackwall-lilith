@@ -14,6 +14,7 @@
 #include "lilith_diag.hpp"
 #include "lilith_env.hpp"
 #include "lilith_runner.hpp"
+#include "lilith_update.hpp"
 #include "lilith_scaffold.hpp"
 
 #include <SDL3/SDL.h>
@@ -1024,6 +1025,11 @@ int main(int argc, char** argv) {
 
     const std::filesystem::path launcher_exe = DiscoverSelfExePath(argc > 0 ? argv[0] : nullptr);
     const std::filesystem::path launcher_dir = launcher_exe.empty() ? std::filesystem::current_path() : launcher_exe.parent_path();
+    if (!launcher_exe.empty()) {
+        std::error_code old_ec;
+        const std::filesystem::path old_self = launcher_dir / (launcher_exe.filename().string() + ".old");
+        std::filesystem::remove(old_self, old_ec);
+    }
     const bool explicit_config = !cli_opts.config_path.empty();
     bool is_portable_config = false;
     std::filesystem::path config_path =
@@ -1444,7 +1450,18 @@ int main(int argc, char** argv) {
     bool update_checking = false;
     bool update_done = false;
     lilith::UpdateCheckResult update_res;
+    std::string update_manifest_asset_url;
+    std::string update_signature_asset_url;
     std::thread update_thread;
+    std::mutex update_op_mutex;
+    bool update_apply_running = false;
+    bool update_apply_done = false;
+    bool update_rollback_running = false;
+    bool update_rollback_done = false;
+    lilith::UpdateApplyResult update_apply_res;
+    std::string update_rollback_error;
+    std::thread update_apply_thread;
+    std::thread update_rollback_thread;
     std::uint64_t total_playtime_s = lilith::ReadPlaytimeSeconds(cfg.data_root);
     char settings_search[128] = {};
     std::string insp_title = "Console profile";
@@ -2184,13 +2201,105 @@ int main(int argc, char** argv) {
         if (update_checking) return;
         update_checking = true;
         update_done = false;
-        if (update_thread.joinable()) update_thread.join();
-        update_thread = std::thread([&]() {
-            const auto r = lilith::CheckGitHubLatestRelease("Blackwall-xs/blackwall-lilith", lilith::kVersionString);
+        if (update_apply_thread.joinable()) update_apply_thread.join();
+    if (update_rollback_thread.joinable()) update_rollback_thread.join();
+    if (update_thread.joinable()) update_thread.join();
+        const std::string channel = cfg.update_channel;
+        update_thread = std::thread([&, channel]() {
+            const lilith::ChannelRelease cr = lilith::CheckGitHubReleaseForChannel(
+                "Blackwall-xs/blackwall-lilith", lilith::kVersionString,
+                lilith::ParseUpdateChannelOrDefault(channel));
+            lilith::UpdateCheckResult r;
+            r.ok = cr.ok;
+            r.update_available = cr.update_available;
+            r.current_version = cr.current_version;
+            r.latest_version = cr.latest_version;
+            r.release_url = cr.release_url;
+            r.error = cr.error;
             std::lock_guard<std::mutex> lock(update_mutex);
             update_res = r;
+            update_manifest_asset_url = cr.manifest_asset_url;
+            update_signature_asset_url = cr.signature_asset_url;
             update_done = true;
             update_checking = false;
+        });
+    };
+
+    auto updates_backup_root = [&]() {
+        return std::filesystem::path(cfg.data_root) / "updates" / "backups";
+    };
+
+    auto start_apply_update = [&]() {
+        if (update_apply_running) return;
+        lilith::ChannelRelease rel;
+        {
+            std::lock_guard<std::mutex> lock(update_mutex);
+            if (!update_res.ok || !update_res.update_available) {
+                show_toast("No update available", kColWarn);
+                return;
+            }
+            rel.ok = true;
+            rel.channel = lilith::ParseUpdateChannelOrDefault(cfg.update_channel);
+            rel.current_version = lilith::kVersionString;
+            rel.latest_version = update_res.latest_version;
+            rel.release_url = update_res.release_url;
+            rel.manifest_asset_url = update_manifest_asset_url;
+            rel.signature_asset_url = update_signature_asset_url;
+        }
+        if (rel.manifest_asset_url.empty() || rel.signature_asset_url.empty()) {
+            show_toast("Release has no signed update manifest", kColWarn);
+            return;
+        }
+        update_apply_running = true;
+        {
+            std::lock_guard<std::mutex> lock(update_op_mutex);
+            update_apply_done = false;
+        }
+        if (update_apply_thread.joinable()) update_apply_thread.join();
+        const std::filesystem::path stage_root = std::filesystem::path(cfg.data_root) / "updates" / "stage";
+        const std::filesystem::path install_dir = launcher_dir;
+        const std::filesystem::path backup_root = updates_backup_root();
+        const std::array<std::uint8_t, 32> key = lilith::LauncherUpdatePublicKey();
+        update_apply_thread = std::thread([&, rel, stage_root, install_dir, backup_root, key]() {
+            lilith::UpdateApplyResult res;
+            lilith::UpdateManifest manifest;
+            std::filesystem::path stage_dir;
+            std::string err;
+            if (!lilith::DownloadAndStageRelease(rel, key, stage_root, manifest, stage_dir, err)) {
+                res.error = err;
+            } else {
+                res.signature_verified = true;
+                lilith::ApplyUpdateFromStage(manifest, lilith::kVersionString, stage_dir, install_dir,
+                                             backup_root, 8, 250, res);
+            }
+            std::lock_guard<std::mutex> lock(update_op_mutex);
+            update_apply_res = res;
+            update_apply_done = true;
+            update_apply_running = false;
+        });
+    };
+
+    auto start_rollback_update = [&]() {
+        if (update_rollback_running) return;
+        const std::filesystem::path backup = lilith::LatestUpdateBackup(updates_backup_root());
+        if (backup.empty()) {
+            show_toast("No previous version backup found", kColWarn);
+            return;
+        }
+        update_rollback_running = true;
+        {
+            std::lock_guard<std::mutex> lock(update_op_mutex);
+            update_rollback_done = false;
+        }
+        if (update_rollback_thread.joinable()) update_rollback_thread.join();
+        const std::filesystem::path install_dir = launcher_dir;
+        update_rollback_thread = std::thread([&, backup, install_dir]() {
+            std::string err;
+            const bool ok = lilith::RollbackUpdate(backup, install_dir, 8, 250, err);
+            std::lock_guard<std::mutex> lock(update_op_mutex);
+            update_rollback_error = ok ? "" : err;
+            update_rollback_done = true;
+            update_rollback_running = false;
         });
     };
 
@@ -2444,6 +2553,35 @@ int main(int argc, char** argv) {
                                     "New release available: " + update_res.latest_version + " (" + update_res.release_url + ")");
                 } else {
                     show_toast("Up to date", kColOk);
+                }
+            }
+        }
+
+        // Poll asynchronous update apply/rollback completion.
+        {
+            std::lock_guard<std::mutex> lock(update_op_mutex);
+            if (update_apply_done) {
+                update_apply_done = false;
+                if (update_apply_res.ok) {
+                    log_buffer.Push(lilith::LogSignal::kPass, "update",
+                                    "Update installed; previous version backed up at " + update_apply_res.backup_dir.string());
+                    show_toast("Update installed; restart the launcher", kColOk);
+                } else {
+                    std::string msg = "Update failed: " + update_apply_res.error;
+                    if (!update_apply_res.lock_reason.empty()) msg += " [" + update_apply_res.lock_reason + "]";
+                    if (update_apply_res.rolled_back) msg += " (rolled back)";
+                    log_buffer.Push(lilith::LogSignal::kFail, "update", msg);
+                    show_toast("Update failed", kColFail);
+                }
+            }
+            if (update_rollback_done) {
+                update_rollback_done = false;
+                if (update_rollback_error.empty()) {
+                    log_buffer.Push(lilith::LogSignal::kPass, "update", "Previous launcher version restored");
+                    show_toast("Previous version restored", kColOk);
+                } else {
+                    log_buffer.Push(lilith::LogSignal::kFail, "update", "Rollback failed: " + update_rollback_error);
+                    show_toast("Rollback failed", kColFail);
                 }
             }
         }
@@ -3999,6 +4137,66 @@ int main(int argc, char** argv) {
                             cand.launcher_language = code;
                             save_candidate(std::move(cand), "Language updated");
                         }
+                    }
+                    if (matches_search("Update channel", "Stable uses full releases; Nightly opts into prerelease builds.")) {
+                        const char* ch_labels[] = {"Stable", "Nightly"};
+                        int ch_idx = cfg.update_channel == "nightly" ? 1 : 0;
+                        if (combo_row("##s_uchan", "Update channel",
+                                      "Stable uses full releases; Nightly opts into prerelease builds.",
+                                      ch_labels, 2, ch_idx, 250.0f, "None", "None")) {
+                            lilith::LauncherConfig cand = cfg;
+                            cand.update_channel = ch_idx == 1 ? "nightly" : "stable";
+                            if (save_candidate(std::move(cand), "Update channel updated")) sync_editors_from_cfg();
+                        }
+                    }
+                    if (matches_search("Updates", "Signed launcher updates and rollback to the previous version.")) {
+                        DrawSettingRowHeader(Tr("Launcher updates"),
+                                             Tr("Signed manifests only; previous version is kept for rollback."),
+                                             row_w, fonts, s);
+                        ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                        if (DrawGhostPillButton("s_upd_check", update_checking ? Tr("Checking...") : Tr("Check for updates"),
+                                                ImVec2(200.0f * s, 40.0f * s), false, s, fonts.small)) {
+                            start_update_check();
+                        }
+                        if (update_res.ok && update_res.update_available) {
+                            ImGui::SameLine(0.0f, 10.0f * s);
+                            if (DrawGhostPillButton("s_upd_install",
+                                                    update_apply_running ? Tr("Installing...") : Tr("Install update"),
+                                                    ImVec2(180.0f * s, 40.0f * s), true, s, fonts.small)) {
+                                start_apply_update();
+                            }
+                        }
+                        const std::filesystem::path latest_backup = lilith::LatestUpdateBackup(updates_backup_root());
+                        if (!latest_backup.empty()) {
+                            ImGui::SameLine(0.0f, 10.0f * s);
+                            if (DrawGhostPillButton("s_upd_rollback",
+                                                    update_rollback_running ? Tr("Restoring...") : Tr("Roll back previous version"),
+                                                    ImVec2(230.0f * s, 40.0f * s), false, s, fonts.small)) {
+                                start_rollback_update();
+                            }
+                        }
+                        ImGui::PushFont(fonts.small);
+                        if (update_res.ok && update_res.update_available) {
+                            ImGui::TextColored(Rgba(kColInfo), "%s: %s (%s)", Tr("Update available"),
+                                               update_res.latest_version.c_str(), lilith::UpdateChannelName(
+                                                   lilith::ParseUpdateChannelOrDefault(cfg.update_channel)));
+                        }
+                        {
+                            std::lock_guard<std::mutex> lock(update_op_mutex);
+                            if (!update_apply_res.error.empty()) {
+                                ImGui::PushTextWrapPos(row_w);
+                                ImGui::TextColored(Rgba(kColFail), "%s", update_apply_res.error.c_str());
+                                ImGui::PopTextWrapPos();
+                            }
+                            if (!update_rollback_error.empty()) {
+                                ImGui::PushTextWrapPos(row_w);
+                                ImGui::TextColored(Rgba(kColFail), "%s", update_rollback_error.c_str());
+                                ImGui::PopTextWrapPos();
+                            }
+                        }
+                        ImGui::PopFont();
+                        ImGui::Dummy(ImVec2(0.0f, 14.0f * s));
+                        DrawHairlineDivider(row_w, s);
                     }
                     if (matches_search("Profile folder", cfg.data_root.c_str())) {
                         DrawSettingRowHeader(Tr("Profile folder"),
