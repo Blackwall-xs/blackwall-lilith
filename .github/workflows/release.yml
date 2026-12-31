@@ -147,6 +147,7 @@ jobs:
           Move-Item -Force "$stage/CHANGELOG.md" "$stage/RUNTIME-CHANGELOG.md"
           Remove-Item -Force "$stage/LICENSE" -ErrorAction SilentlyContinue
           Copy-Item "LICENSE" "$stage/LICENSE"
+          Copy-Item "CHANGELOG.md" "$stage/CHANGELOG.md"
           ./scripts/fetch-amd-fidelityfx.ps1 -Destination "$stage/fsr"
           & "$stage/lilith-launcher.exe" --version
           & "$stage/bwcompat.exe" --version
