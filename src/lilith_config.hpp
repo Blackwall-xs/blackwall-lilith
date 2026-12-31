@@ -67,6 +67,7 @@ struct LauncherConfig {
     // Compatibility engine: Console, Display, Startup & HDR
     std::string compat_console = "series-x";
     std::string compat_resolution = "auto";
+    std::string compat_display = "auto";  // auto or monitor number 1..16 (BWCOMPAT_DISPLAY)
     std::string compat_display_mode = "auto";
     std::string compat_vsync = "auto";
     std::string compat_allow_tearing = "auto";
@@ -82,6 +83,8 @@ struct LauncherConfig {
     std::string compat_panel_opacity = "auto"; // auto, 30%, 50%, 65%, 80%, 90%, 100%
     std::string compat_panel_corner = "auto"; // auto, top-left, top-right, bottom-left, bottom-right
     std::string compat_overlay_theme = "blackwall"; // blackwall, sunset, ember, obsidian, paper, zinc, chalk, ink
+    std::string compat_hud_placement = "centered";   // centered or screen edges
+    std::string compat_f10_style = "bwcompat";      // bwcompat or game
     bool compat_ultrawide = false;
     bool compat_hide_pipeline_banner = false;
     bool compat_perf_overlay = false;
@@ -105,7 +108,9 @@ struct LauncherConfig {
     std::string compat_ray_reconstruction = "off";
     bool compat_max_rt = false;
     std::string compat_neural_rendering = "off";
-    std::string compat_nr_scale = "100%";
+    std::string compat_nr_scale = "70%";  // 25%..100% in 5% steps
+    std::string compat_nr_style = "standard"; // standard, natural, cinematic, 3
+    std::string compat_nr_preset = "0";       // 0..3
     std::string compat_nr_intensity = "100%";
     std::string compat_nr_structure = "100%";
     std::string compat_nr_tone = "0%";
@@ -186,6 +191,7 @@ struct LauncherConfig {
     std::string compat_ui_scale = "auto"; // auto, 85%, 100%, 115%, 125%, 140%
     bool compat_auto_minimize = false;
     bool compat_remember_window = true;
+    bool show_playtime = true;
     std::vector<std::pair<std::string, std::string>> compat_engine_overrides;
     std::string preflight_dismissed;  // comma-separated dismissed pre-flight checklist ids
     bool offline_mode = false;        // skip all optional network checks/downloads
@@ -196,8 +202,14 @@ struct LauncherConfig {
     std::vector<std::pair<std::string, json::Value>> unknown_fields;
 };
 
+// Parses a WxH resolution with even width/height in 640..7680 x 360..4320.
+// Returns false for "auto" and for invalid values without changing outputs.
+bool ParseCompatResolution(std::string_view value, int& width, int& height);
+// True for "auto" or a valid WxH custom/preset resolution.
+bool IsAllowedCompatResolution(std::string_view value);
+
 // Applies a named Compatibility preset ("default", "max-fps", "performance", "balanced",
-// "quality", "max-quality", "portwatch", "series-s", "series-x", "ps5-pro").
+// "quality", "max-quality", "portwatch", "series-s", "series-x", "ps5-pro", "ps5-pro-rt").
 void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id);
 // Returns matching preset id or "custom".
 std::string DetectCompatibilityPreset(const LauncherConfig& cfg);

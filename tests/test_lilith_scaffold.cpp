@@ -871,6 +871,183 @@ int main() {
         SX_REQUIRE(pcfg.frame_cap == 60);
         SX_REQUIRE(lilith::EstimateCompatVramGib(pcfg) > lilith::EstimateCompatVramGib(lilith::LauncherConfig{}));
         SX_REQUIRE(lilith::CountNonDefaultCompatSettings(pcfg) >= 5);
+        SX_REQUIRE(lilith::DetectCompatibilityPreset(pcfg) == "ps5-pro");
+
+        lilith::LauncherConfig rcfg;
+        lilith::ApplyCompatibilityPreset(rcfg, "ps5-pro-rt");
+        SX_REQUIRE(lilith::DetectCompatibilityPreset(rcfg) == "ps5-pro-rt");
+        auto override_is = [](const lilith::LauncherConfig& c, const char* key, const char* val) {
+            for (const auto& kv : c.compat_engine_overrides) {
+                if (kv.first == key) return kv.second == val;
+            }
+            return false;
+        };
+        SX_REQUIRE(override_is(rcfg, "rt_directional_shadows", "high"));
+        SX_REQUIRE(override_is(rcfg, "rt_local_shadows", "high"));
+        SX_REQUIRE(override_is(rcfg, "directional_shadow_quality", "low"));
+        SX_REQUIRE(override_is(rcfg, "local_shadow_quality", "low"));
+
+        // Launcher v1.0.0 additions: custom resolution, monitor, HUD/F10, NR style/preset/scale, playtime visibility.
+        {
+            lilith::LauncherConfig vdef;
+            SX_REQUIRE(vdef.compat_nr_scale == "70%");
+            SX_REQUIRE(vdef.compat_display == "auto");
+            SX_REQUIRE(vdef.compat_hud_placement == "centered");
+            SX_REQUIRE(vdef.compat_f10_style == "bwcompat");
+            SX_REQUIRE(vdef.compat_nr_style == "standard");
+            SX_REQUIRE(vdef.compat_nr_preset == "0");
+            SX_REQUIRE(vdef.show_playtime);
+
+            SX_REQUIRE(lilith::IsAllowedCompatResolution("auto"));
+            SX_REQUIRE(lilith::IsAllowedCompatResolution("3840x1200"));
+            SX_REQUIRE(lilith::IsAllowedCompatResolution("640x360"));
+            SX_REQUIRE(lilith::IsAllowedCompatResolution("7680x4320"));
+            SX_REQUIRE(lilith::IsAllowedCompatResolution("2560x1080"));
+            SX_REQUIRE(!lilith::IsAllowedCompatResolution("2561x1080"));
+            SX_REQUIRE(!lilith::IsAllowedCompatResolution("640x361"));
+            SX_REQUIRE(!lilith::IsAllowedCompatResolution("600x400"));
+            SX_REQUIRE(!lilith::IsAllowedCompatResolution("7682x4320"));
+            int rw = 0;
+            int rh = 0;
+            SX_REQUIRE(lilith::ParseCompatResolution("2560x1080", rw, rh));
+            SX_REQUIRE(rw == 2560 && rh == 1080);
+            SX_REQUIRE(!lilith::ParseCompatResolution("auto", rw, rh));
+
+            lilith::LauncherConfig vcfg;
+            vcfg.compat_resolution = "2560x1080";
+            vcfg.compat_display = "2";
+            vcfg.compat_hud_placement = "screen edges";
+            vcfg.compat_f10_style = "game";
+            vcfg.compat_nr_scale = "85%";
+            vcfg.compat_nr_style = "cinematic";
+            vcfg.compat_nr_preset = "2";
+            vcfg.show_playtime = false;
+            const auto vres = lilith::LoadConfigFromString(lilith::SerializeConfig(vcfg));
+            SX_REQUIRE(vres.ok && !vres.modified_on_load);
+            SX_REQUIRE(vres.config.compat_resolution == "2560x1080");
+            SX_REQUIRE(vres.config.compat_display == "2");
+            SX_REQUIRE(vres.config.compat_hud_placement == "screen edges");
+            SX_REQUIRE(vres.config.compat_f10_style == "game");
+            SX_REQUIRE(vres.config.compat_nr_scale == "85%");
+            SX_REQUIRE(vres.config.compat_nr_style == "cinematic");
+            SX_REQUIRE(vres.config.compat_nr_preset == "2");
+            SX_REQUIRE(!vres.config.show_playtime);
+
+            const auto bad_res = lilith::LoadConfigFromString(R"({"compat_resolution":"2561x1080"})");
+            SX_REQUIRE(bad_res.ok && bad_res.modified_on_load && bad_res.config.compat_resolution == "auto");
+            const auto upper_res = lilith::LoadConfigFromString(R"({"compat_resolution":"2560X1080"})");
+            SX_REQUIRE(upper_res.ok && upper_res.modified_on_load && upper_res.config.compat_resolution == "2560x1080");
+            const auto preset_res = lilith::LoadConfigFromString(R"({"compat_resolution":"3840x1200"})");
+            SX_REQUIRE(preset_res.ok && !preset_res.modified_on_load && preset_res.config.compat_resolution == "3840x1200");
+
+            lilith::LauncherConfig bad_scale;
+            bad_scale.compat_nr_scale = "33%";
+            std::vector<std::string> verrs;
+            lilith::ConfigValidationOptions vopts;
+            SX_REQUIRE(!lilith::ValidateConfigForSave(bad_scale, vopts, verrs));
+            lilith::LauncherConfig bad_w; bad_w.compat_resolution = "2561x1080";
+            SX_REQUIRE(!lilith::ValidateConfigForSave(bad_w, vopts, verrs));
+            SX_REQUIRE(lilith::EstimateCompatVramGib(vcfg) > lilith::EstimateCompatVramGib(lilith::LauncherConfig{}));
+        }
+
+        // settings.ini sync/pull for HUD, F10 style, NR style/preset/scale and monitor env.
+        {
+            TempDirGuard vtmp("launcher_v1");
+            const std::filesystem::path vdata = vtmp.path / "data";
+            const std::filesystem::path vpkg = vtmp.path / "pkg";
+            WriteTextFile(vpkg / "MicrosoftGame.config",
+                          "<Game configVersion=\"1\"><TitleId>7952987A</TitleId></Game>\n");
+            lilith::LauncherConfig vc;
+            vc.compat_resolution = "2560x1080";
+            vc.compat_display = "3";
+            vc.compat_hud_placement = "screen edges";
+            vc.compat_f10_style = "game";
+            vc.compat_nr_scale = "85%";
+            vc.compat_nr_style = "cinematic";
+            vc.compat_nr_preset = "2";
+            std::string verr;
+            SX_REQUIRE(lilith::SyncCompatSettingsIni(vdata, vc, verr, vpkg));
+            const std::filesystem::path vini_path = vdata / "7952987A" / "settings.ini";
+            std::ifstream vin(vini_path);
+            const std::string vini((std::istreambuf_iterator<char>(vin)), std::istreambuf_iterator<char>());
+            SX_REQUIRE(vini.find("hud_placement = screen edges") != std::string::npos);
+            SX_REQUIRE(vini.find("f10_style = game") != std::string::npos);
+            SX_REQUIRE(vini.find("neural_rendering_scale = 85%") != std::string::npos);
+            SX_REQUIRE(vini.find("nr_style = cinematic") != std::string::npos);
+            SX_REQUIRE(vini.find("nr_preset = 2") != std::string::npos);
+
+            WriteTextFile(vini_path,
+                          "[picture]\nhud_placement = centered\nf10_style = bwcompat\n"
+                          "neural_rendering_scale = 60%\nnr_style = natural\nnr_preset = 3\n");
+            lilith::LauncherConfig vpulled;
+            SX_REQUIRE(lilith::PullCompatSettingsIni(vdata, vpulled, vpkg));
+            SX_REQUIRE(vpulled.compat_hud_placement == "centered");
+            SX_REQUIRE(vpulled.compat_f10_style == "bwcompat");
+            SX_REQUIRE(vpulled.compat_nr_scale == "60%");
+            SX_REQUIRE(vpulled.compat_nr_style == "natural");
+            SX_REQUIRE(vpulled.compat_nr_preset == "3");
+
+            const lilith::EnvBuildResult venv = lilith::BuildChildEnvironment(vc, {});
+            auto find_venv = [&](const std::string& key) -> std::string {
+                for (const auto& kv : venv.env) {
+                    if (kv.first == key) return kv.second;
+                }
+                return "__UNSET__";
+            };
+            SX_REQUIRE(find_venv("BWCOMPAT_RESOLUTION") == "2560x1080");
+            SX_REQUIRE(find_venv("BWCOMPAT_DISPLAY") == "3");
+            SX_REQUIRE(find_venv("BWCOMPAT_HUD_PLACEMENT") == "__UNSET__");
+            SX_REQUIRE(find_venv("BWCOMPAT_F10_STYLE") == "__UNSET__");
+            SX_REQUIRE(find_venv("BWCOMPAT_NR_STYLE") == "__UNSET__");
+            SX_REQUIRE(find_venv("BWCOMPAT_NR_PRESET") == "__UNSET__");
+            const lilith::EnvBuildResult vauto = lilith::BuildChildEnvironment(lilith::LauncherConfig{}, {});
+            for (const auto& kv : vauto.env) {
+                SX_REQUIRE(kv.first != "BWCOMPAT_DISPLAY");
+            }
+        }
+
+        // An existing CRLF settings.ini keeps its lines and gains default-valued new keys.
+        {
+            TempDirGuard etmp("launcher_existing_ini");
+            const std::filesystem::path edata = etmp.path / "data";
+            const std::filesystem::path epkg = etmp.path / "pkg";
+            WriteTextFile(epkg / "MicrosoftGame.config",
+                          "<Game configVersion=\"1\"><TitleId>7952987A</TitleId></Game>\n");
+            const std::filesystem::path eini = edata / "7952987A" / "settings.ini";
+            WriteTextFile(eini, "[picture]\r\nframe_rate = 60\r\nantilag2 = off\r\n");
+            lilith::LauncherConfig ecfg;
+            ecfg.frame_cap = 60;
+            ecfg.compat_hud_placement = "centered";
+            ecfg.compat_f10_style = "bwcompat";
+            ecfg.compat_nr_scale = "100%";
+            ecfg.compat_nr_style = "standard";
+            ecfg.compat_nr_preset = "0";
+            std::string eerr;
+            SX_REQUIRE(lilith::SyncCompatSettingsIni(edata, ecfg, eerr, epkg));
+            const std::string etxt = ReadTextFile(eini);
+            SX_REQUIRE(etxt.find("hud_placement = centered") != std::string::npos);
+            SX_REQUIRE(etxt.find("f10_style = bwcompat") != std::string::npos);
+            SX_REQUIRE(etxt.find("neural_rendering_scale = 100%") != std::string::npos);
+            SX_REQUIRE(etxt.find("nr_style = standard") != std::string::npos);
+            SX_REQUIRE(etxt.find("nr_preset = 0") != std::string::npos);
+            SX_REQUIRE(etxt.find("frame_rate = 60") != std::string::npos);
+            SX_REQUIRE(etxt.find("antilag2 = off") != std::string::npos);
+
+            // F10 density and draw-scale choices round-trip into the launcher config.
+            WriteTextFile(eini, "[picture]\r\ncrowd_density = 40%\r\ntraffic_density = 65%\r\ndraw_scale = 40%\r\n");
+            lilith::LauncherConfig density_cfg;
+            SX_REQUIRE(lilith::PullCompatSettingsIni(edata, density_cfg, epkg));
+            SX_REQUIRE(density_cfg.compat_crowd_density == "40%");
+            SX_REQUIRE(density_cfg.compat_traffic_density == "65%");
+            SX_REQUIRE(density_cfg.compat_draw_scale == "40%");
+            std::vector<std::string> pserrs;
+            SX_REQUIRE(lilith::ValidateConfigForSave(density_cfg, {}, pserrs));
+            const auto prs = lilith::LoadConfigFromString(lilith::SerializeConfig(density_cfg));
+            SX_REQUIRE(prs.ok);
+            SX_REQUIRE(prs.config.compat_crowd_density == "40%");
+            SX_REQUIRE(prs.config.compat_traffic_density == "65%");
+            SX_REQUIRE(prs.config.compat_draw_scale == "40%");
+        }
 
         // Verify new lilith_compat_ini module (INI round-trip, VRAM breakdown, mods toggle, named profiles, playtime).
         {

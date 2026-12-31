@@ -84,6 +84,8 @@ bool SaveCompatBindings(
 
 // Returns the curated high-detail engine overrides used by the PS5 Pro profile.
 const std::vector<std::pair<std::string, std::string>>& GetProDetailOverrides();
+// PS5 Pro RT overrides: ray-traced sun/local shadows, light shadow maps.
+const std::vector<std::pair<std::string, std::string>>& GetPs5ProRtOverrides();
 
 // --- Named Settings Profiles ---
 

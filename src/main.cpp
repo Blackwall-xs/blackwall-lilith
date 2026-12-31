@@ -1985,8 +1985,14 @@ int main(int argc, char** argv) {
     };
 
     static const char* const kConsoleVals[] = {"series-x", "series-s"};
-    static const char* const kResVals[] = {"auto", "1280x720", "1280x800", "1920x1080", "2560x1440", "3440x1440", "3840x2160"};
-    static const char* const kResLabels[] = {"Auto (default)", "1280 x 720", "1280 x 800", "1920 x 1080", "2560 x 1440", "3440 x 1440 (UW)", "3840 x 2160 (4K)"};
+    static const char* const kResVals[] = {"auto", "1280x720", "1280x800", "1920x1080", "2560x1440", "3440x1440", "3840x1200", "3840x2160", "custom"};
+    static const char* const kResLabels[] = {"Auto (default)", "1280 x 720", "1280 x 800", "1920 x 1080", "2560 x 1440", "3440 x 1440 (UW)", "3840 x 1200", "3840 x 2160 (4K)", "Custom..."};
+    static const char* const kDisplayVals[] = {"auto", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"};
+    static const char* const kDisplayLabels[] = {"Auto (primary)", "Monitor 1", "Monitor 2", "Monitor 3", "Monitor 4", "Monitor 5", "Monitor 6", "Monitor 7", "Monitor 8", "Monitor 9", "Monitor 10", "Monitor 11", "Monitor 12", "Monitor 13", "Monitor 14", "Monitor 15", "Monitor 16"};
+    static const char* const kHudVals[] = {"centered", "screen edges"};
+    static const char* const kHudLabels[] = {"Centered", "Screen edges"};
+    static const char* const kF10Vals[] = {"bwcompat", "game"};
+    static const char* const kF10Labels[] = {"Blackwall Compatibility", "Game"};
     static const char* const kDispVals[] = {"auto", "borderless", "windowed"};
     static const char* const kDispLabels[] = {"Auto", "Borderless", "Windowed"};
     static const char* const kVsyncVals[] = {"auto", "0", "1"};
@@ -2019,10 +2025,10 @@ int main(int argc, char** argv) {
     static const char* const kRrLabels[] = {"Off", "On", "Force On"};
     static const char* const kTexVals[] = {"full", "1 level down", "2 levels down"};
     static const char* const kTexLabels[] = {"Full", "1 Level Down", "2 Levels Down"};
-    static const char* const kDrawVals[] = {"auto", "50%", "75%", "100%", "125%", "150%"};
-    static const char* const kDrawLabels[] = {"Auto", "50%", "75%", "100%", "125%", "150%"};
-    static const char* const kDensVals[] = {"auto", "0%", "25%", "50%", "75%", "100%", "125%", "150%"};
-    static const char* const kDensLabels[] = {"Auto", "0%", "25%", "50%", "75%", "100%", "125%", "150%"};
+    static const char* const kDrawVals[] = {"auto", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%", "125%", "150%"};
+    static const char* const kDrawLabels[] = {"Auto", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%", "125%", "150%"};
+    static const char* const kDensVals[] = {"auto", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%"};
+    static const char* const kDensLabels[] = {"Auto", "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%"};
     static const char* const kTriVals[] = {"auto", "on", "off"};
     static const char* const kTriLabels[] = {"Auto", "On", "Off"};
     static const char* const kYelVals[] = {"auto", "0%", "25%", "50%", "75%", "100%"};
@@ -2043,8 +2049,12 @@ int main(int argc, char** argv) {
     static const char* const kPanelCornerLabels[] = {"Auto", "Top Left", "Top Right", "Bottom Left", "Bottom Right"};
     static const char* const kOvThemeVals[] = {"blackwall", "sunset", "ember", "obsidian", "paper", "zinc", "chalk", "ink"};
     static const char* const kOvThemeLabels[] = {"Blackwall", "Dusk", "Ember", "Obsidian", "Paper", "Zinc", "Chalk", "Ink"};
-    static const char* const kNrScaleVals[] = {"100%", "75%", "50%", "25%"};
-    static const char* const kNrScaleLabels[] = {"100%", "75%", "50%", "25%"};
+    static const char* const kNrScaleVals[] = {"25%", "30%", "35%", "40%", "45%", "50%", "55%", "60%", "65%", "70%", "75%", "80%", "85%", "90%", "95%", "100%"};
+    static const char* const kNrScaleLabels[] = {"25%", "30%", "35%", "40%", "45%", "50% (Performance)", "55%", "60% (Balanced)", "65%", "70% (Quality)", "75%", "80%", "85%", "90%", "95%", "100%"};
+    static const char* const kNrStyleVals[] = {"standard", "natural", "cinematic", "3"};
+    static const char* const kNrStyleLabels[] = {"Standard", "Natural", "Cinematic", "Style 3"};
+    static const char* const kNrPresetVals[] = {"0", "1", "2", "3"};
+    static const char* const kNrPresetLabels[] = {"0 (default)", "1", "2", "3"};
     static const char* const kNrPctVals[] = {"0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"};
     static const char* const kNrPctLabels[] = {"0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"};
     static const char* const kNrSkinVals[] = {"auto", "0%", "25%", "50%", "75%", "100%"};
@@ -2097,7 +2107,20 @@ int main(int argc, char** argv) {
     char edit_save_root[512] = {};
     std::snprintf(edit_save_root, sizeof(edit_save_root), "%s", cfg.save_root.c_str());
 
-    int edit_res_idx = index_of(kResVals, 7, cfg.compat_resolution);
+    int edit_res_idx = index_of(kResVals, 9, cfg.compat_resolution, 8);
+    int edit_res_w = 1920;
+    int edit_res_h = 1080;
+    if (cfg.compat_resolution != "auto") {
+        int pw = 0;
+        int ph = 0;
+        if (lilith::ParseCompatResolution(cfg.compat_resolution, pw, ph)) {
+            edit_res_w = pw;
+            edit_res_h = ph;
+        }
+    }
+    int edit_display_idx = index_of(kDisplayVals, 17, cfg.compat_display);
+    int edit_hud_idx = index_of(kHudVals, 2, cfg.compat_hud_placement);
+    int edit_f10_idx = index_of(kF10Vals, 2, cfg.compat_f10_style);
     int edit_disp_idx = index_of(kDispVals, 3, cfg.compat_display_mode);
     int edit_vsync_idx = index_of(kVsyncVals, 3, cfg.compat_vsync);
     int edit_tearing_idx = index_of(kTriVals, 3, cfg.compat_allow_tearing);
@@ -2135,7 +2158,9 @@ int main(int argc, char** argv) {
     int edit_rr_idx = index_of(kRrVals, 3, cfg.compat_ray_reconstruction);
     bool edit_max_rt = cfg.compat_max_rt;
     int edit_nr_idx = index_of(kRrVals, 3, cfg.compat_neural_rendering);
-    int edit_nr_scale_idx = index_of(kNrScaleVals, 4, cfg.compat_nr_scale);
+    int edit_nr_scale_idx = index_of(kNrScaleVals, 16, cfg.compat_nr_scale, 9);
+    int edit_nr_style_idx = index_of(kNrStyleVals, 4, cfg.compat_nr_style);
+    int edit_nr_preset_idx = index_of(kNrPresetVals, 4, cfg.compat_nr_preset);
     int edit_nr_int_idx = index_of(kNrPctVals, 11, cfg.compat_nr_intensity, 10);
     int edit_nr_str_idx = index_of(kNrPctVals, 11, cfg.compat_nr_structure, 10);
     int edit_nr_tone_idx = index_of(kNrPctVals, 11, cfg.compat_nr_tone, 0);
@@ -2145,9 +2170,9 @@ int main(int argc, char** argv) {
     int edit_tex_idx = index_of(kTexVals, 3, cfg.compat_texture_detail);
     bool edit_aniso = cfg.compat_aniso_16;
     bool edit_full_refl = cfg.compat_full_reflections;
-    int edit_draw_idx = index_of(kDrawVals, 6, cfg.compat_draw_scale);
-    int edit_crowd_idx = index_of(kDensVals, 8, cfg.compat_crowd_density);
-    int edit_traffic_idx = index_of(kDensVals, 8, cfg.compat_traffic_density);
+    int edit_draw_idx = index_of(kDrawVals, 12, cfg.compat_draw_scale);
+    int edit_crowd_idx = index_of(kDensVals, 12, cfg.compat_crowd_density);
+    int edit_traffic_idx = index_of(kDensVals, 12, cfg.compat_traffic_density);
     int edit_dof_idx = index_of(kTriVals, 3, cfg.compat_depth_of_field);
     int edit_vig_idx = index_of(kTriVals, 3, cfg.compat_vignette);
     int edit_aim_vig_idx = index_of(kTriVals, 3, cfg.compat_aim_vignette);
@@ -2221,6 +2246,7 @@ int main(int argc, char** argv) {
     int edit_ui_scale_idx = index_of(kUiScaleVals, 6, cfg.compat_ui_scale);
     bool edit_auto_min = cfg.compat_auto_minimize;
     bool edit_rem_win = cfg.compat_remember_window;
+    bool edit_show_playtime = cfg.show_playtime;
 
     auto active_bindings_path = [&]() -> std::filesystem::path {
         if (!cfg.compat_bindings_path.empty()) return std::filesystem::path(cfg.compat_bindings_path);
@@ -2252,7 +2278,18 @@ int main(int argc, char** argv) {
         edit_shader_cap = cfg.shader_thread_cap;
         edit_shader_quiet = cfg.shader_quiet_background;
         std::snprintf(edit_save_root, sizeof(edit_save_root), "%s", cfg.save_root.c_str());
-        edit_res_idx = index_of(kResVals, 7, cfg.compat_resolution);
+        edit_res_idx = index_of(kResVals, 9, cfg.compat_resolution, 8);
+        if (cfg.compat_resolution != "auto") {
+            int pw = 0;
+            int ph = 0;
+            if (lilith::ParseCompatResolution(cfg.compat_resolution, pw, ph)) {
+                edit_res_w = pw;
+                edit_res_h = ph;
+            }
+        }
+        edit_display_idx = index_of(kDisplayVals, 17, cfg.compat_display);
+        edit_hud_idx = index_of(kHudVals, 2, cfg.compat_hud_placement);
+        edit_f10_idx = index_of(kF10Vals, 2, cfg.compat_f10_style);
         edit_disp_idx = index_of(kDispVals, 3, cfg.compat_display_mode);
         edit_vsync_idx = index_of(kVsyncVals, 3, cfg.compat_vsync);
         edit_tearing_idx = index_of(kTriVals, 3, cfg.compat_allow_tearing);
@@ -2289,7 +2326,9 @@ int main(int argc, char** argv) {
         edit_rr_idx = index_of(kRrVals, 3, cfg.compat_ray_reconstruction);
         edit_max_rt = cfg.compat_max_rt;
         edit_nr_idx = index_of(kRrVals, 3, cfg.compat_neural_rendering);
-        edit_nr_scale_idx = index_of(kNrScaleVals, 4, cfg.compat_nr_scale);
+        edit_nr_scale_idx = index_of(kNrScaleVals, 16, cfg.compat_nr_scale, 9);
+        edit_nr_style_idx = index_of(kNrStyleVals, 4, cfg.compat_nr_style);
+        edit_nr_preset_idx = index_of(kNrPresetVals, 4, cfg.compat_nr_preset);
         edit_nr_int_idx = index_of(kNrPctVals, 11, cfg.compat_nr_intensity, 10);
         edit_nr_str_idx = index_of(kNrPctVals, 11, cfg.compat_nr_structure, 10);
         edit_nr_tone_idx = index_of(kNrPctVals, 11, cfg.compat_nr_tone, 0);
@@ -2298,9 +2337,9 @@ int main(int argc, char** argv) {
         edit_tex_idx = index_of(kTexVals, 3, cfg.compat_texture_detail);
         edit_aniso = cfg.compat_aniso_16;
         edit_full_refl = cfg.compat_full_reflections;
-        edit_draw_idx = index_of(kDrawVals, 6, cfg.compat_draw_scale);
-        edit_crowd_idx = index_of(kDensVals, 8, cfg.compat_crowd_density);
-        edit_traffic_idx = index_of(kDensVals, 8, cfg.compat_traffic_density);
+        edit_draw_idx = index_of(kDrawVals, 12, cfg.compat_draw_scale);
+        edit_crowd_idx = index_of(kDensVals, 12, cfg.compat_crowd_density);
+        edit_traffic_idx = index_of(kDensVals, 12, cfg.compat_traffic_density);
         edit_dof_idx = index_of(kTriVals, 3, cfg.compat_depth_of_field);
         edit_vig_idx = index_of(kTriVals, 3, cfg.compat_vignette);
         edit_aim_vig_idx = index_of(kTriVals, 3, cfg.compat_aim_vignette);
@@ -2357,6 +2396,7 @@ int main(int argc, char** argv) {
         edit_ui_scale_idx = index_of(kUiScaleVals, 6, cfg.compat_ui_scale);
         edit_auto_min = cfg.compat_auto_minimize;
         edit_rem_win = cfg.compat_remember_window;
+        edit_show_playtime = cfg.show_playtime;
         edit_bindings = lilith::LoadCompatBindings(active_bindings_path());
         edit_b_prompts_idx = index_of(kPromptVals, 4, edit_bindings.prompts);
         edit_b_autocenter_idx = index_of(kAutoCenterVals, 3, edit_bindings.vehicle_auto_center);
@@ -2413,7 +2453,17 @@ int main(int argc, char** argv) {
         cand.shader_quiet_background = edit_shader_quiet;
         cand.save_root = edit_save_root;
 
-        cand.compat_resolution = kResVals[std::clamp(edit_res_idx, 0, 6)];
+        const int ridx = std::clamp(edit_res_idx, 0, 8);
+        if (ridx == 8) {
+            const int rw = std::clamp((edit_res_w + 1) & ~1, 640, 7680);
+            const int rh = std::clamp((edit_res_h + 1) & ~1, 360, 4320);
+            cand.compat_resolution = std::to_string(rw) + "x" + std::to_string(rh);
+        } else {
+            cand.compat_resolution = kResVals[ridx];
+        }
+        cand.compat_display = kDisplayVals[std::clamp(edit_display_idx, 0, 16)];
+        cand.compat_hud_placement = kHudVals[std::clamp(edit_hud_idx, 0, 1)];
+        cand.compat_f10_style = kF10Vals[std::clamp(edit_f10_idx, 0, 1)];
         cand.compat_display_mode = kDispVals[std::clamp(edit_disp_idx, 0, 2)];
         cand.compat_vsync = kVsyncVals[std::clamp(edit_vsync_idx, 0, 2)];
         cand.compat_allow_tearing = kTriVals[std::clamp(edit_tearing_idx, 0, 2)];
@@ -2451,7 +2501,9 @@ int main(int argc, char** argv) {
         cand.compat_ray_reconstruction = kRrVals[std::clamp(edit_rr_idx, 0, 2)];
         cand.compat_max_rt = edit_max_rt;
         cand.compat_neural_rendering = kRrVals[std::clamp(edit_nr_idx, 0, 2)];
-        cand.compat_nr_scale = kNrScaleVals[std::clamp(edit_nr_scale_idx, 0, 3)];
+        cand.compat_nr_scale = kNrScaleVals[std::clamp(edit_nr_scale_idx, 0, 15)];
+        cand.compat_nr_style = kNrStyleVals[std::clamp(edit_nr_style_idx, 0, 3)];
+        cand.compat_nr_preset = kNrPresetVals[std::clamp(edit_nr_preset_idx, 0, 3)];
         cand.compat_nr_intensity = kNrPctVals[std::clamp(edit_nr_int_idx, 0, 10)];
         cand.compat_nr_structure = kNrPctVals[std::clamp(edit_nr_str_idx, 0, 10)];
         cand.compat_nr_tone = kNrPctVals[std::clamp(edit_nr_tone_idx, 0, 10)];
@@ -2461,9 +2513,9 @@ int main(int argc, char** argv) {
         cand.compat_texture_detail = kTexVals[std::clamp(edit_tex_idx, 0, 2)];
         cand.compat_aniso_16 = edit_aniso;
         cand.compat_full_reflections = edit_full_refl;
-        cand.compat_draw_scale = kDrawVals[std::clamp(edit_draw_idx, 0, 5)];
-        cand.compat_crowd_density = kDensVals[std::clamp(edit_crowd_idx, 0, 7)];
-        cand.compat_traffic_density = kDensVals[std::clamp(edit_traffic_idx, 0, 7)];
+        cand.compat_draw_scale = kDrawVals[std::clamp(edit_draw_idx, 0, 11)];
+        cand.compat_crowd_density = kDensVals[std::clamp(edit_crowd_idx, 0, 11)];
+        cand.compat_traffic_density = kDensVals[std::clamp(edit_traffic_idx, 0, 11)];
         cand.compat_depth_of_field = kTriVals[std::clamp(edit_dof_idx, 0, 2)];
         cand.compat_vignette = kTriVals[std::clamp(edit_vig_idx, 0, 2)];
         cand.compat_aim_vignette = kTriVals[std::clamp(edit_aim_vig_idx, 0, 2)];
@@ -2529,6 +2581,7 @@ int main(int argc, char** argv) {
         cand.compat_ui_scale = kUiScaleVals[std::clamp(edit_ui_scale_idx, 0, 5)];
         cand.compat_auto_minimize = edit_auto_min;
         cand.compat_remember_window = edit_rem_win;
+        cand.show_playtime = edit_show_playtime;
 
         return cand;
     };
@@ -4222,22 +4275,29 @@ int main(int argc, char** argv) {
                 };
 
                 if (is_compat && (show_all_search || settings_sub == SettingsSubTab::kGraphics)) {
+                    const std::string cur_con_preset = lilith::DetectCompatibilityPreset(cfg);
                     int con_profile_idx = (cfg.compat_console == "series-s") ? 0
+                                        : (cur_con_preset == "ps5-pro-rt") ? 3
                                         : ((cfg.compat_max_rt && cfg.compat_ray_reconstruction != "off") ? 2 : 1);
-                    const char* cp_lbls[] = {"Series S", "Series X", "PS5 Pro"};
+                    const char* cp_lbls[] = {"Series S", "Series X", "PS5 Pro", "PS5 Pro RT"};
                     if (seg_row("s_cprof", "Console profile",
-                                "Series S saves VRAM. Series X adds detail. PS5 Pro applies the high-end RT preset on Series X runtime.",
-                                cp_lbls, 3, con_profile_idx, 330.0f, "Moderate", "6.2 - 8.9 GB")) {
+                                "Series S saves VRAM. Series X adds detail. PS5 Pro adds the high-end RT preset; PS5 Pro RT uses ray-traced sun and local shadows.",
+                                cp_lbls, 4, con_profile_idx, 330.0f, "Moderate", "6.2 - 8.9 GB")) {
                         lilith::LauncherConfig cand = cfg;
                         if (con_profile_idx == 0) cand.compat_console = "series-s";
                         else if (con_profile_idx == 1) {
                             cand.compat_console = "series-x";
                             cand.compat_max_rt = false;
                             cand.compat_full_reflections = false;
-                        } else {
+                        } else if (con_profile_idx == 2) {
                             lilith::ApplyCompatibilityPreset(cand, "ps5-pro");
+                        } else {
+                            lilith::ApplyCompatibilityPreset(cand, "ps5-pro-rt");
                         }
-                        if (save_candidate(std::move(cand), con_profile_idx == 2 ? "Applied PS5 Pro preset" : "Console profile updated")) {
+                        const char* con_msg = con_profile_idx == 3 ? "Applied PS5 Pro RT preset"
+                                            : con_profile_idx == 2 ? "Applied PS5 Pro preset"
+                                            : "Console profile updated";
+                        if (save_candidate(std::move(cand), con_msg)) {
                             sync_editors_from_cfg();
                         }
                     }
@@ -4265,7 +4325,9 @@ int main(int argc, char** argv) {
                     toggle_row("s_mrt", "Max Ray Tracing", "Raw reflection rays for Ray Reconstruction (BWCOMPAT_RR_RAW_TITLE).", edit_max_rt, "High", "+0.7 GB");
                     seg_row("s_nr", "Neural Rendering", "Experimental AI-enhanced lighting pass (BWCOMPAT_NEURAL_RENDERING).", kRrLabels, 3, edit_nr_idx, 290.0f, "High", "+0.4 GB");
                     if (edit_nr_idx > 0 || show_all_search) {
-                        seg_row("s_nrs", "NR resolution", "Model working resolution for Neural Rendering.", kNrScaleLabels, 4, edit_nr_scale_idx, 300.0f, "Moderate", "Moderate");
+                        seg_row("s_nrs", "NR resolution", "Model working resolution for Neural Rendering (25%..100%, 5% steps).", kNrScaleLabels, 16, edit_nr_scale_idx, 300.0f, "Moderate", "Moderate");
+                        combo_row("##s_nrst", "NR style", "DLSS 5 look: Standard, Natural, Cinematic, or Style 3 (settings.ini).", kNrStyleLabels, 4, edit_nr_style_idx, 180.0f, "None", "None");
+                        combo_row("##s_nrpre", "NR model preset", "DLSS 5 model preset 0..3 (settings.ini).", kNrPresetLabels, 4, edit_nr_preset_idx, 160.0f, "None", "None");
                         combo_row("##s_nri", "NR intensity", "Overall strength of Neural Rendering.", kNrPctLabels, 11, edit_nr_int_idx, 160.0f, "None", "None");
                         combo_row("##s_nrst", "NR structure", "Fine detail preservation in Neural Rendering.", kNrPctLabels, 11, edit_nr_str_idx, 160.0f, "None", "None");
                         combo_row("##s_nrt", "NR local tone", "Local tone contrast adjustment.", kNrPctLabels, 11, edit_nr_tone_idx, 160.0f, "None", "None");
@@ -4302,7 +4364,31 @@ int main(int argc, char** argv) {
                 }
                 if (show_all_search || settings_sub == SettingsSubTab::kDisplay) {
                     if (is_compat) {
-                        combo_row("##s_res", "Resolution", "Output window and backbuffer resolution (BWCOMPAT_RESOLUTION).", kResLabels, 7, edit_res_idx, 250.0f, "High", "+0.6 - 1.5 GB");
+                        combo_row("##s_res", "Resolution", "Output window and backbuffer resolution (BWCOMPAT_RESOLUTION). Custom accepts even WxH in 640..7680 x 360..4320.", kResLabels, 9, edit_res_idx, 250.0f, "High", "+0.6 - 1.5 GB");
+                        if (edit_res_idx == 8 && matches_search("Custom resolution", "Even width 640..7680 and height 360..4320 (BWCOMPAT_RESOLUTION).")) {
+                            float cx = 0.0f, cy = 0.0f, ny = 0.0f;
+                            begin_row("##s_reswh", "Custom resolution", "Even width 640..7680 and height 360..4320 (BWCOMPAT_RESOLUTION).", "High", "+0.6 - 1.5 GB", 340.0f * s, 38.0f * s, cx, cy, ny);
+                            ImGui::SetCursorPos(ImVec2(cx, cy));
+                            ImGui::PushFont(fonts.body);
+                            ImGui::SetNextItemWidth(150.0f * s);
+                            if (ImGui::InputInt("##s_resw", &edit_res_w, 2, 20)) {
+                                edit_res_w = std::clamp((edit_res_w + 1) & ~1, 640, 7680);
+                                edit_res_idx = 8;
+                            }
+                            ImGui::SameLine(0.0f, 8.0f * s);
+                            ImGui::TextUnformatted("x");
+                            ImGui::SameLine(0.0f, 8.0f * s);
+                            ImGui::SetNextItemWidth(150.0f * s);
+                            if (ImGui::InputInt("##s_resh", &edit_res_h, 2, 20)) {
+                                edit_res_h = std::clamp((edit_res_h + 1) & ~1, 360, 4320);
+                                edit_res_idx = 8;
+                            }
+                            ImGui::PopFont();
+                            track_hover("Custom resolution", "Even width 640..7680 and height 360..4320 (BWCOMPAT_RESOLUTION).", "High", "+0.6 - 1.5 GB");
+                            ImGui::SetCursorPos(ImVec2(0.0f, ny));
+                            DrawHairlineDivider(row_w, s);
+                        }
+                        combo_row("##s_display", "Monitor", "Monitor to open the game window on (BWCOMPAT_DISPLAY). Auto picks the primary monitor.", kDisplayLabels, 17, edit_display_idx, 190.0f, "None", "None");
                         seg_row("s_disp", "Display mode", "Borderless fullscreen or movable window (BWCOMPAT_DISPLAY_MODE).", kDispLabels, 3, edit_disp_idx, 320.0f, "None", "None");
                         seg_row("s_vsync", "VSync", "Explicit presentation vertical sync (BWCOMPAT_VSYNC).", kVsyncLabels, 3, edit_vsync_idx, 240.0f, "Low", "None");
                         seg_row("s_tear", "Allow tearing", "Variable refresh / low-latency tearing (BWCOMPAT_NO_TEARING).", kTriLabels, 3, edit_tearing_idx, 240.0f, "None", "None");
@@ -4316,6 +4402,8 @@ int main(int argc, char** argv) {
                         slider_row("##s_hdrblk", "HDR black level", "-1 default (50). Lower gives deeper blacks.", edit_hdr_black, -1, 100, edit_hdr_black < 0 ? "Auto" : "%d");
                         slider_row("##s_hdrbr", "HDR brightness", "-1 default (50). Overall HDR scene brightness.", edit_hdr_bright, -1, 100, edit_hdr_bright < 0 ? "Auto" : "%d");
                         toggle_row("s_uw", "Ultrawide", "Enable built-in ultrawide aspect ratio patch (BWCOMPAT_ULTRAWIDE).", edit_ultrawide, "Low", "Low");
+                        combo_row("##s_hud", "HUD placement", "On screens wider than 16:9, keep the HUD centered or at the screen edges (settings.ini).", kHudLabels, 2, edit_hud_idx, 220.0f, "None", "None");
+                        combo_row("##s_f10", "F10 menu style", "In-game F10 menu style: Blackwall Compatibility or Game (settings.ini).", kF10Labels, 2, edit_f10_idx, 250.0f, "None", "None");
                         seg_row("s_ref", "NVIDIA Reflex", "Low-latency mode: Auto, Off, On, or Boost (BWCOMPAT_REFLEX).", kReflexLabels, 4, edit_reflex_idx, 310.0f, "Low", "None");
                         toggle_row("s_pov", "Performance overlay", "Show in-game performance overlay at boot (BWCOMPAT_PERF_OVERLAY).", edit_perf_ov, "Negligible", "None");
                         seg_row("s_palert", "Perf alerts", "Warn when VRAM or shaders slow FPS (F11 dismisses).", kPerfAlertsLabels, 3, edit_perf_alerts_idx, 260.0f, "None", "None");
@@ -4518,7 +4606,8 @@ int main(int argc, char** argv) {
                     combo_row("##s_uiscl", "Interface size", "Scale launcher UI text and spacing.", kUiScaleLabels, 6, edit_ui_scale_idx, 160.0f, "None", "None");
                     toggle_row("s_amin", "Minimize while playing", "Minimize launcher during gameplay and restore on exit.", edit_auto_min, "None", "None");
                     toggle_row("s_rwin", "Remember window state", "Save launcher window size and maximized state.", edit_rem_win, "None", "None");
-                    if (matches_search("Total playtime", "Reset")) {
+                    toggle_row("s_ptshow", "Show playtime", "Show tracked playtime in the launcher. Tracking stays on when hidden.", edit_show_playtime, "None", "None");
+                    if (edit_show_playtime && matches_search("Total playtime", "Reset")) {
                         const std::uint64_t mins = total_playtime_s / 60ULL;
                         char pt_txt[64];
                         std::snprintf(pt_txt, sizeof(pt_txt), "%lluh %llum",
@@ -4747,6 +4836,9 @@ int main(int argc, char** argv) {
                             lilith::ApplyCompatibilityPreset(cand, "default");
                         } else if (settings_sub == SettingsSubTab::kDisplay) {
                             cand.compat_resolution = def.compat_resolution;
+                            cand.compat_display = def.compat_display;
+                            cand.compat_hud_placement = def.compat_hud_placement;
+                            cand.compat_f10_style = def.compat_f10_style;
                             cand.compat_display_mode = def.compat_display_mode;
                             cand.compat_vsync = def.compat_vsync;
                             cand.compat_allow_tearing = def.compat_allow_tearing;
@@ -4850,7 +4942,10 @@ int main(int argc, char** argv) {
                     diff_str("Console", cfg.compat_console, def.compat_console);
                     diff_str("Mode", cfg.compat_renderer, def.compat_renderer);
                     diff_str("Resolution", cfg.compat_resolution, def.compat_resolution);
+                    diff_str("Monitor", cfg.compat_display, def.compat_display);
                     diff_str("Display mode", cfg.compat_display_mode, def.compat_display_mode);
+                    diff_str("HUD placement", cfg.compat_hud_placement, def.compat_hud_placement);
+                    diff_str("F10 style", cfg.compat_f10_style, def.compat_f10_style);
                     diff_str("VSync", cfg.compat_vsync, def.compat_vsync);
                     diff_str("Allow tearing", cfg.compat_allow_tearing, def.compat_allow_tearing);
                     diff_str("HDR", cfg.compat_hdr, def.compat_hdr);
@@ -4887,6 +4982,8 @@ int main(int argc, char** argv) {
                     diff_bool("Max RT", cfg.compat_max_rt, def.compat_max_rt);
                     diff_str("Neural Rendering", cfg.compat_neural_rendering, def.compat_neural_rendering);
                     diff_str("NR scale", cfg.compat_nr_scale, def.compat_nr_scale);
+                    diff_str("NR style", cfg.compat_nr_style, def.compat_nr_style);
+                    diff_str("NR preset", cfg.compat_nr_preset, def.compat_nr_preset);
                     diff_str("NR intensity", cfg.compat_nr_intensity, def.compat_nr_intensity);
                     diff_str("NR structure", cfg.compat_nr_structure, def.compat_nr_structure);
                     diff_str("NR tone", cfg.compat_nr_tone, def.compat_nr_tone);
@@ -5002,11 +5099,13 @@ int main(int argc, char** argv) {
                     ImGui::TextColored(Rgba(kColTextSub), "%s: %s - %s",
                                        Tr("Latest save"), ov.latest_time_str.c_str(), ov.latest_slot_name.c_str());
                 }
-                const std::uint64_t pt_mins = total_playtime_s / 60ULL;
-                ImGui::TextColored(Rgba(kColTextMuted), "%s: %lluh %llum",
-                                   Tr("Total playtime"),
-                                   static_cast<unsigned long long>(pt_mins / 60ULL),
-                                   static_cast<unsigned long long>(pt_mins % 60ULL));
+                if (cfg.show_playtime) {
+                    const std::uint64_t pt_mins = total_playtime_s / 60ULL;
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s: %lluh %llum",
+                                       Tr("Total playtime"),
+                                       static_cast<unsigned long long>(pt_mins / 60ULL),
+                                       static_cast<unsigned long long>(pt_mins % 60ULL));
+                }
                 ImGui::PopFont();
 
                 // Top-right actions (Open folder opens actual <data>/<title-id>/saves + Back up now).

@@ -59,12 +59,9 @@ std::string SanitizeProfileName(std::string_view name) {
 }
 
 std::pair<int, int> ParseResolution(std::string_view res) {
-    if (res == "1280x720") return {1280, 720};
-    if (res == "1280x800") return {1280, 800};
-    if (res == "1920x1080") return {1920, 1080};
-    if (res == "2560x1440") return {2560, 1440};
-    if (res == "3440x1440") return {3440, 1440};
-    if (res == "3840x2160") return {3840, 2160};
+    int width = 0;
+    int height = 0;
+    if (ParseCompatResolution(res, width, height)) return {width, height};
     return {1920, 1080};
 }
 
@@ -167,20 +164,22 @@ bool UpdateIniFileAtomic(
     const std::vector<IniEntry>& updates,
     std::string& error_out) {
     std::vector<std::string> lines;
-    std::ifstream ifs(path, std::ios::binary);
-    if (ifs.is_open()) {
-        std::string line;
-        bool first = true;
-        while (std::getline(ifs, line)) {
-            if (first && line.size() >= 3 &&
-                static_cast<unsigned char>(line[0]) == 0xEF &&
-                static_cast<unsigned char>(line[1]) == 0xBB &&
-                static_cast<unsigned char>(line[2]) == 0xBF) {
-                line.erase(0, 3);
+    {
+        std::ifstream ifs(path, std::ios::binary);
+        if (ifs.is_open()) {
+            std::string line;
+            bool first = true;
+            while (std::getline(ifs, line)) {
+                if (first && line.size() >= 3 &&
+                    static_cast<unsigned char>(line[0]) == 0xEF &&
+                    static_cast<unsigned char>(line[1]) == 0xBB &&
+                    static_cast<unsigned char>(line[2]) == 0xBF) {
+                    line.erase(0, 3);
+                }
+                first = false;
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                lines.push_back(std::move(line));
             }
-            first = false;
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            lines.push_back(std::move(line));
         }
     }
 
@@ -310,6 +309,27 @@ const std::vector<std::pair<std::string, std::string>>& GetProDetailOverrides() 
     return kPro;
 }
 
+const std::vector<std::pair<std::string, std::string>>& GetPs5ProRtOverrides() {
+    static const std::vector<std::pair<std::string, std::string>> kRt = [] {
+        auto overrides = GetProDetailOverrides();
+        auto set = [&](const char* key, const char* value) {
+            for (auto& kv : overrides) {
+                if (kv.first == key) {
+                    kv.second = value;
+                    return;
+                }
+            }
+            overrides.emplace_back(key, value);
+        };
+        set("rt_directional_shadows", "high");
+        set("rt_local_shadows", "high");
+        set("directional_shadow_quality", "low");
+        set("local_shadow_quality", "low");
+        return overrides;
+    }();
+    return kRt;
+}
+
 namespace {
 
 std::string ToUpperAsciiLocal(std::string_view sv) {
@@ -435,7 +455,9 @@ bool SyncCompatSettingsIni(
     put_pic("ray_reconstruction", cfg.compat_ray_reconstruction.empty() ? "off" : cfg.compat_ray_reconstruction);
     put_pic("beer_rr", cfg.compat_max_rt ? "on" : "off");
     put_pic("neural_rendering", cfg.compat_neural_rendering.empty() ? "off" : cfg.compat_neural_rendering);
-    put_pic("neural_rendering_scale", cfg.compat_nr_scale.empty() ? "100%" : cfg.compat_nr_scale);
+    put_pic("neural_rendering_scale", cfg.compat_nr_scale.empty() ? "70%" : cfg.compat_nr_scale);
+    put_pic("nr_style", cfg.compat_nr_style.empty() ? "standard" : cfg.compat_nr_style);
+    put_pic("nr_preset", cfg.compat_nr_preset.empty() ? "0" : cfg.compat_nr_preset);
     put_pic("nr_intensity", cfg.compat_nr_intensity.empty() ? "100%" : cfg.compat_nr_intensity);
     put_pic("nr_structure", cfg.compat_nr_structure.empty() ? "100%" : cfg.compat_nr_structure);
     put_pic("nr_tone", cfg.compat_nr_tone.empty() ? "0%" : cfg.compat_nr_tone);
@@ -471,6 +493,8 @@ bool SyncCompatSettingsIni(
     put_pic("rain_fix", tri_or_default(cfg.compat_rain_fix));
     put_pic("panel_scale", opt_or_default(cfg.compat_panel_scale, "auto"));
     put_pic("panel_opacity", opt_or_default(cfg.compat_panel_opacity, "auto"));
+    put_pic("hud_placement", cfg.compat_hud_placement.empty() ? "centered" : cfg.compat_hud_placement);
+    put_pic("f10_style", cfg.compat_f10_style.empty() ? "bwcompat" : cfg.compat_f10_style);
     put_pic("perf_alerts", cfg.compat_perf_alerts.empty() ? "auto" : cfg.compat_perf_alerts);
 
     if (cfg.compat_tree_tessellation != "auto") {
@@ -570,7 +594,25 @@ bool PullCompatSettingsIni(
             if (IsIniDefault(v) || v == "off") set_str(cfg.compat_neural_rendering, "off");
             else if (v == "on" || v == "force on") set_str(cfg.compat_neural_rendering, v);
         } else if (k == "neural_rendering_scale") {
-            set_str(cfg.compat_nr_scale, IsIniDefault(v) ? "100%" : v);
+            if (IsIniDefault(v)) {
+                set_str(cfg.compat_nr_scale, "70%");
+            } else {
+                int pct = 0;
+                if (v.find('%') != std::string::npos) {
+                    pct = std::atoi(v.c_str());
+                } else {
+                    pct = static_cast<int>(std::lround(std::atof(v.c_str()) * 100.0));
+                }
+                if (pct >= 25 && pct <= 100 && pct % 5 == 0) {
+                    set_str(cfg.compat_nr_scale, std::to_string(pct) + "%");
+                }
+            }
+        } else if (k == "nr_style") {
+            if (IsIniDefault(v) || v == "standard" || v == "0") set_str(cfg.compat_nr_style, "standard");
+            else if (has_in(v, {"natural", "cinematic", "3"})) set_str(cfg.compat_nr_style, v);
+        } else if (k == "nr_preset") {
+            if (IsIniDefault(v) || v == "0") set_str(cfg.compat_nr_preset, "0");
+            else if (has_in(v, {"1", "2", "3"})) set_str(cfg.compat_nr_preset, v);
         } else if (k == "nr_intensity") {
             set_str(cfg.compat_nr_intensity, IsIniDefault(v) ? "100%" : v);
         } else if (k == "nr_structure") {
@@ -654,6 +696,12 @@ bool PullCompatSettingsIni(
             set_str(cfg.compat_panel_scale, IsIniDefault(v) ? "auto" : v);
         } else if (k == "panel_opacity") {
             set_str(cfg.compat_panel_opacity, IsIniDefault(v) ? "auto" : v);
+        } else if (k == "hud_placement") {
+            if (IsIniDefault(v) || v == "centered") set_str(cfg.compat_hud_placement, "centered");
+            else if (v == "screen edges") set_str(cfg.compat_hud_placement, v);
+        } else if (k == "f10_style") {
+            if (IsIniDefault(v) || v == "bwcompat") set_str(cfg.compat_f10_style, "bwcompat");
+            else if (v == "game") set_str(cfg.compat_f10_style, v);
         } else if (k == "perf_alerts" && (v == "auto" || v == "always" || v == "off")) {
             set_str(cfg.compat_perf_alerts, v);
         } else if (sec == "untested" && k == "tree_tessellation_enabled") {
@@ -893,10 +941,8 @@ VramBreakdown EstimateCompatVramBreakdown(
         b.segments.push_back({"fg", "Frame Generation", fg / 1024.0});
     }
     if (cfg.compat_neural_rendering != "off") {
-        double sc = 1.0;
-        if (cfg.compat_nr_scale == "75%") sc = 0.75;
-        else if (cfg.compat_nr_scale == "50%") sc = 0.5;
-        else if (cfg.compat_nr_scale == "25%") sc = 0.25;
+        const int pct = std::clamp(std::atoi(cfg.compat_nr_scale.c_str()), 25, 100);
+        const double sc = static_cast<double>(pct) / 100.0;
         const double nr = 260.0 + 160.0 * sc * sc * (out_px / 2073600.0);
         b.segments.push_back({"nr", "Neural Rendering", nr / 1024.0});
     }

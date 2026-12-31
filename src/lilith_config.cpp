@@ -105,8 +105,13 @@ bool IsInAllowedList(std::string_view val, std::string_view allowed_csv) {
 
 const char* const kAllowedLauncherLanguages = "auto,en,ar,de,es,fr,it,ja,ko,pl,pt-BR,pt-PT,ru,tr,vi,zh-CN,zh-TW";
 const char* const kAllowedConsoles = "series-x,series-s";
-const char* const kAllowedResolutions = "auto,1280x720,1280x800,1920x1080,2560x1440,3440x1440,3840x2160";
+const char* const kAllowedResolutions = "auto,1280x720,1280x800,1920x1080,2560x1440,3440x1440,3840x1200,3840x2160";
+const char* const kAllowedDisplayMonitors = "auto,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16";
 const char* const kAllowedDisplayModes = "auto,borderless,windowed";
+const char* const kAllowedHudPlacements = "centered,screen edges";
+const char* const kAllowedF10Styles = "bwcompat,game";
+const char* const kAllowedNrStyles = "standard,natural,cinematic,3";
+const char* const kAllowedNrPresets = "0,1,2,3";
 const char* const kAllowedVsync = "auto,0,1";
 const char* const kAllowedHdr = "off,on,renodx";
 const char* const kAllowedGameLanguages = "auto,en-US,fr-FR,de-DE,it-IT,es-ES,es-MX,pt-BR,pt-PT,ru-RU,pl-PL,ko-KR,zh-CN,zh-TW";
@@ -122,8 +127,8 @@ const char* const kAllowedFrameGenImpl = "auto,dlss,fsr,xess";
 const char* const kAllowedReflex = "auto,off,on,boost";
 const char* const kAllowedRr = "off,on,force on";
 const char* const kAllowedTexDetail = "full,1 level down,2 levels down";
-const char* const kAllowedDrawScale = "auto,50%,75%,100%,125%,150%";
-const char* const kAllowedDensity = "auto,0%,25%,50%,75%,100%,125%,150%";
+const char* const kAllowedDrawScale = "auto,20%,30%,40%,50%,60%,70%,80%,90%,100%,125%,150%";
+const char* const kAllowedDensity = "auto,0%,10%,25%,40%,50%,65%,75%,85%,100%,125%,150%";
 const char* const kAllowedTriState = "auto,on,off";
 const char* const kAllowedYellowFilter = "auto,0%,25%,50%,75%,100%";
 const char* const kAllowedHeadphones = "auto,1,0";
@@ -135,7 +140,7 @@ const char* const kAllowedPanelScales = "auto,75%,100%,125%,150%,200%";
 const char* const kAllowedPanelOpacities = "auto,30%,50%,65%,80%,90%,100%";
 const char* const kAllowedPanelCorners = "auto,top-left,top-right,bottom-left,bottom-right";
 const char* const kAllowedOverlayThemes = "blackwall,sunset,ember,obsidian,paper,zinc,chalk,ink";
-const char* const kAllowedNrScales = "100%,75%,50%,25%";
+const char* const kAllowedNrScales = "25%,30%,35%,40%,45%,50%,55%,60%,65%,70%,75%,80%,85%,90%,95%,100%";
 const char* const kAllowedNrLevels = "0%,5%,10%,15%,20%,25%,30%,35%,40%,45%,50%,55%,60%,65%,70%,75%,80%,85%,90%,95%,100%";
 const char* const kAllowedNrSkin = "auto,0%,5%,10%,15%,20%,25%,30%,35%,40%,45%,50%,55%,60%,65%,70%,75%,80%,85%,90%,95%,100%";
 const char* const kAllowedExposure = "-2.0,-1.5,-1.0,-0.75,-0.5,-0.25,0.0,+0.25,+0.5,+0.75,+1.0,+1.5,+2.0";
@@ -207,6 +212,38 @@ std::uint64_t CurrentPid() {
 
 }  // namespace
 
+bool ParseCompatResolution(std::string_view value, int& width, int& height) {
+    if (value == "auto") return false;
+    const std::size_t x = value.find('x');
+    if (x == std::string_view::npos || x == 0 || x + 1 >= value.size() ||
+        value.find('x', x + 1) != std::string_view::npos) {
+        return false;
+    }
+    int w = 0;
+    int h = 0;
+    for (std::size_t i = 0; i < x; ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(value[i]))) return false;
+        w = w * 10 + (value[i] - '0');
+        if (w > 7680) return false;
+    }
+    for (std::size_t i = x + 1; i < value.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(value[i]))) return false;
+        h = h * 10 + (value[i] - '0');
+        if (h > 4320) return false;
+    }
+    if (w < 640 || h < 360 || (w % 2) != 0 || (h % 2) != 0) return false;
+    width = w;
+    height = h;
+    return true;
+}
+
+bool IsAllowedCompatResolution(std::string_view value) {
+    if (value == "auto") return true;
+    int width = 0;
+    int height = 0;
+    return ParseCompatResolution(value, width, height);
+}
+
 const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
     static const std::vector<ConfigFieldDesc> kTable = {
         {"schema_version", ConfigFieldType::kInt, "1", 1, kConfigSchemaVersion, nullptr, "integer in [1, 1]"},
@@ -234,8 +271,11 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
         {"last_warmup_env_hash", ConfigFieldType::kString, "", 0, 0, nullptr, "hex string"},
         {"last_warmup_utc", ConfigFieldType::kString, "", 0, 0, nullptr, "ISO-8601 UTC timestamp"},
         {"compat_console", ConfigFieldType::kEnum, "series-x", 0, 0, kAllowedConsoles, "series-x or series-s"},
-        {"compat_resolution", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedResolutions, "resolution preset or auto"},
+        {"compat_resolution", ConfigFieldType::kString, "auto", 0, 0, nullptr, "auto, preset, or even WxH in 640..7680 x 360..4320"},
+        {"compat_display", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedDisplayMonitors, "auto or monitor number 1..16"},
         {"compat_display_mode", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedDisplayModes, "auto, borderless, or windowed"},
+        {"compat_hud_placement", ConfigFieldType::kEnum, "centered", 0, 0, kAllowedHudPlacements, "centered or screen edges"},
+        {"compat_f10_style", ConfigFieldType::kEnum, "bwcompat", 0, 0, kAllowedF10Styles, "bwcompat or game"},
         {"compat_vsync", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedVsync, "auto, 0, or 1"},
         {"compat_allow_tearing", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedTriState, "auto, on, or off"},
         {"compat_hdr", ConfigFieldType::kEnum, "off", 0, 0, kAllowedHdr, "off, on, or renodx"},
@@ -271,7 +311,9 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
         {"compat_ray_reconstruction", ConfigFieldType::kEnum, "off", 0, 0, kAllowedRr, "off, on, or force on"},
         {"compat_max_rt", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
         {"compat_neural_rendering", ConfigFieldType::kEnum, "off", 0, 0, kAllowedRr, "off, on, or force on"},
-        {"compat_nr_scale", ConfigFieldType::kEnum, "100%", 0, 0, kAllowedNrScales, "percentage"},
+        {"compat_nr_scale", ConfigFieldType::kEnum, "70%", 0, 0, kAllowedNrScales, "25%..100% in 5% steps"},
+        {"compat_nr_style", ConfigFieldType::kEnum, "standard", 0, 0, kAllowedNrStyles, "standard, natural, cinematic, or 3"},
+        {"compat_nr_preset", ConfigFieldType::kEnum, "0", 0, 0, kAllowedNrPresets, "DLSS 5 model preset 0..3"},
         {"compat_nr_intensity", ConfigFieldType::kEnum, "100%", 0, 0, kAllowedNrLevels, "percentage"},
         {"compat_nr_structure", ConfigFieldType::kEnum, "100%", 0, 0, kAllowedNrLevels, "percentage"},
         {"compat_nr_tone", ConfigFieldType::kEnum, "0%", 0, 0, kAllowedNrLevels, "percentage"},
@@ -346,6 +388,7 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
         {"compat_shader_replace", ConfigFieldType::kPath, "", 0, 0, nullptr, "optional shader replacements folder"},
         {"compat_custom_env", ConfigFieldType::kString, "", 0, 0, nullptr, "semicolon-separated BWCOMPAT_* pairs"},
         {"compat_ui_scale", ConfigFieldType::kEnum, "auto", 0, 0, kAllowedUiScale, "launcher UI scale"},
+        {"show_playtime", ConfigFieldType::kBool, "true", 0, 1, nullptr, "boolean"},
         {"compat_auto_minimize", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
         {"compat_remember_window", ConfigFieldType::kBool, "true", 0, 1, nullptr, "boolean"},
         {"compat_engine_overrides", ConfigFieldType::kString, "", 0, 0, nullptr, "key/value map for [untested] settings.ini"},
@@ -651,8 +694,30 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
     read_string("last_warmup_utc", cfg.last_warmup_utc);
 
     read_enum("compat_console", kAllowedConsoles, "series-x", cfg.compat_console);
-    read_enum("compat_resolution", kAllowedResolutions, "auto", cfg.compat_resolution);
+    if (const json::Value* vres = root.Find("compat_resolution")) {
+        if (!vres->IsString()) {
+            cfg.compat_resolution = "auto";
+            res.modified_on_load = true;
+            res.warnings.push_back("Config key 'compat_resolution' had invalid type; reset to 'auto'.");
+        } else {
+            const std::string lower = ToLowerAscii(vres->string_val);
+            if (!IsAllowedCompatResolution(lower)) {
+                cfg.compat_resolution = "auto";
+                res.modified_on_load = true;
+                res.warnings.push_back("Config key 'compat_resolution' unsupported value '" + vres->string_val +
+                                       "'; reset to 'auto'.");
+            } else {
+                if (lower != vres->string_val) res.modified_on_load = true;
+                cfg.compat_resolution = lower;
+            }
+        }
+    } else {
+        cfg.compat_resolution = "auto";
+    }
+    read_enum("compat_display", kAllowedDisplayMonitors, "auto", cfg.compat_display);
     read_enum("compat_display_mode", kAllowedDisplayModes, "auto", cfg.compat_display_mode);
+    read_enum("compat_hud_placement", kAllowedHudPlacements, "centered", cfg.compat_hud_placement);
+    read_enum("compat_f10_style", kAllowedF10Styles, "bwcompat", cfg.compat_f10_style);
     read_enum("compat_vsync", kAllowedVsync, "auto", cfg.compat_vsync);
     read_enum("compat_allow_tearing", kAllowedTriState, "auto", cfg.compat_allow_tearing);
     read_enum("compat_hdr", kAllowedHdr, "off", cfg.compat_hdr);
@@ -690,7 +755,9 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
     read_enum("compat_ray_reconstruction", kAllowedRr, "off", cfg.compat_ray_reconstruction);
     read_bool("compat_max_rt", false, cfg.compat_max_rt);
     read_enum("compat_neural_rendering", kAllowedRr, "off", cfg.compat_neural_rendering);
-    read_enum("compat_nr_scale", kAllowedNrScales, "100%", cfg.compat_nr_scale);
+    read_enum("compat_nr_scale", kAllowedNrScales, "70%", cfg.compat_nr_scale);
+    read_enum("compat_nr_style", kAllowedNrStyles, "standard", cfg.compat_nr_style);
+    read_enum("compat_nr_preset", kAllowedNrPresets, "0", cfg.compat_nr_preset);
     read_enum("compat_nr_intensity", kAllowedNrLevels, "100%", cfg.compat_nr_intensity);
     read_enum("compat_nr_structure", kAllowedNrLevels, "100%", cfg.compat_nr_structure);
     read_enum("compat_nr_tone", kAllowedNrLevels, "0%", cfg.compat_nr_tone);
@@ -777,6 +844,7 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
     read_enum("compat_ui_scale", kAllowedUiScale, "auto", cfg.compat_ui_scale);
     read_bool("compat_auto_minimize", false, cfg.compat_auto_minimize);
     read_bool("compat_remember_window", true, cfg.compat_remember_window);
+    read_bool("show_playtime", true, cfg.show_playtime);
     if (const json::Value* ov = root.Find("compat_engine_overrides"); ov != nullptr && ov->IsObject()) {
         for (const auto& kv : ov->object_val) {
             if (kv.second.IsString() && !kv.first.empty()) {
@@ -825,7 +893,10 @@ std::string SerializeConfig(const LauncherConfig& cfg) {
     obj.Set("last_warmup_utc", json::Value::MakeString(cfg.last_warmup_utc));
     obj.Set("compat_console", json::Value::MakeString(cfg.compat_console));
     obj.Set("compat_resolution", json::Value::MakeString(cfg.compat_resolution));
+    obj.Set("compat_display", json::Value::MakeString(cfg.compat_display));
     obj.Set("compat_display_mode", json::Value::MakeString(cfg.compat_display_mode));
+    obj.Set("compat_hud_placement", json::Value::MakeString(cfg.compat_hud_placement));
+    obj.Set("compat_f10_style", json::Value::MakeString(cfg.compat_f10_style));
     obj.Set("compat_vsync", json::Value::MakeString(cfg.compat_vsync));
     obj.Set("compat_allow_tearing", json::Value::MakeString(cfg.compat_allow_tearing));
     obj.Set("compat_hdr", json::Value::MakeString(cfg.compat_hdr));
@@ -862,6 +933,8 @@ std::string SerializeConfig(const LauncherConfig& cfg) {
     obj.Set("compat_max_rt", json::Value::MakeBool(cfg.compat_max_rt));
     obj.Set("compat_neural_rendering", json::Value::MakeString(cfg.compat_neural_rendering));
     obj.Set("compat_nr_scale", json::Value::MakeString(cfg.compat_nr_scale));
+    obj.Set("compat_nr_style", json::Value::MakeString(cfg.compat_nr_style));
+    obj.Set("compat_nr_preset", json::Value::MakeString(cfg.compat_nr_preset));
     obj.Set("compat_nr_intensity", json::Value::MakeString(cfg.compat_nr_intensity));
     obj.Set("compat_nr_structure", json::Value::MakeString(cfg.compat_nr_structure));
     obj.Set("compat_nr_tone", json::Value::MakeString(cfg.compat_nr_tone));
@@ -942,6 +1015,7 @@ std::string SerializeConfig(const LauncherConfig& cfg) {
     obj.Set("compat_ui_scale", json::Value::MakeString(cfg.compat_ui_scale));
     obj.Set("compat_auto_minimize", json::Value::MakeBool(cfg.compat_auto_minimize));
     obj.Set("compat_remember_window", json::Value::MakeBool(cfg.compat_remember_window));
+    obj.Set("show_playtime", json::Value::MakeBool(cfg.show_playtime));
     if (!cfg.compat_engine_overrides.empty()) {
         json::Value ov = json::Value::MakeObject();
         for (const auto& [k, v] : cfg.compat_engine_overrides) {
@@ -976,6 +1050,28 @@ bool ValidateConfigForSave(
     if (!IsAllowedCompatRenderer(cfg.compat_renderer)) {
         errors_out.push_back("Invalid compat_renderer '" + cfg.compat_renderer +
                              "' (expected 'auto', 'translated', or 'native').");
+    }
+    if (!IsAllowedCompatResolution(cfg.compat_resolution)) {
+        errors_out.push_back("Invalid compat_resolution '" + cfg.compat_resolution +
+                             "': expected auto, a preset, or even WxH in 640..7680 x 360..4320.");
+    }
+    if (!IsInAllowedList(cfg.compat_display, kAllowedDisplayMonitors)) {
+        errors_out.push_back("Invalid compat_display '" + cfg.compat_display + "' (expected auto or 1..16).");
+    }
+    if (!IsInAllowedList(cfg.compat_hud_placement, kAllowedHudPlacements)) {
+        errors_out.push_back("Invalid compat_hud_placement '" + cfg.compat_hud_placement + "'.");
+    }
+    if (!IsInAllowedList(cfg.compat_f10_style, kAllowedF10Styles)) {
+        errors_out.push_back("Invalid compat_f10_style '" + cfg.compat_f10_style + "'.");
+    }
+    if (!IsInAllowedList(cfg.compat_nr_scale, kAllowedNrScales)) {
+        errors_out.push_back("Invalid compat_nr_scale '" + cfg.compat_nr_scale + "'.");
+    }
+    if (!IsInAllowedList(cfg.compat_nr_style, kAllowedNrStyles)) {
+        errors_out.push_back("Invalid compat_nr_style '" + cfg.compat_nr_style + "'.");
+    }
+    if (!IsInAllowedList(cfg.compat_nr_preset, kAllowedNrPresets)) {
+        errors_out.push_back("Invalid compat_nr_preset '" + cfg.compat_nr_preset + "'.");
     }
     if (!cfg.compat_exe_path.empty()) {
         const std::filesystem::path cep(cfg.compat_exe_path);
@@ -1409,6 +1505,10 @@ void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id) {
         cfg.compat_reflex = "on";
         cfg.compat_async_compute = "auto";
         cfg.frame_cap = 60;
+    } else if (preset_id == "ps5-pro-rt") {
+        // PS5 Pro RT: ray-traced sun and local shadows replace the shadow maps.
+        ApplyCompatibilityPreset(cfg, "ps5-pro");
+        cfg.compat_engine_overrides = GetPs5ProRtOverrides();
     } else if (preset_id == "ps5-pro") {
         // Graphics profile inspired by high-end console RT/upscaling targets.
         // Runtime hardware console stays series-x (the runtime only supports series-x and series-s).
@@ -1438,6 +1538,10 @@ void ApplyCompatibilityPreset(LauncherConfig& cfg, std::string_view preset_id) {
         cfg.compat_dlss_int8_fg_engine = def.compat_dlss_int8_fg_engine;
         cfg.compat_ray_reconstruction = def.compat_ray_reconstruction;
         cfg.compat_max_rt = def.compat_max_rt;
+        cfg.compat_neural_rendering = def.compat_neural_rendering;
+        cfg.compat_nr_scale = def.compat_nr_scale;
+        cfg.compat_nr_style = def.compat_nr_style;
+        cfg.compat_nr_preset = def.compat_nr_preset;
         cfg.compat_full_reflections = def.compat_full_reflections;
         cfg.compat_texture_detail = def.compat_texture_detail;
         cfg.compat_aniso_16 = def.compat_aniso_16;
@@ -1486,6 +1590,24 @@ std::string DetectCompatibilityPreset(const LauncherConfig& cfg) {
         cfg.compat_draw_scale == "125%" && cfg.compat_full_reflections && cfg.compat_aniso_16) {
         return "max-quality";
     }
+    auto has_override = [&](const char* key, const char* val) {
+        for (const auto& kv : cfg.compat_engine_overrides) {
+            if (kv.first == key) return kv.second == val;
+        }
+        return false;
+    };
+    const bool ps5_base = cfg.compat_console == "series-x" && cfg.compat_upscaler == "dlss" &&
+                          cfg.compat_upscaler_mode == "quality" && cfg.compat_ray_reconstruction == "on" &&
+                          cfg.compat_max_rt && cfg.compat_full_reflections &&
+                          cfg.compat_texture_detail == "full" && cfg.compat_aniso_16 &&
+                          cfg.compat_draw_scale == "100%" && cfg.compat_frame_generation == "off" &&
+                          cfg.frame_cap == 60;
+    if (ps5_base && has_override("rt_directional_shadows", "high") &&
+        has_override("rt_local_shadows", "high") && has_override("directional_shadow_quality", "low") &&
+        has_override("local_shadow_quality", "low")) {
+        return "ps5-pro-rt";
+    }
+    if (ps5_base) return "ps5-pro";
     return "custom";
 }
 
@@ -1495,6 +1617,14 @@ double EstimateCompatVramGib(const LauncherConfig& cfg) {
     else if (cfg.compat_resolution == "3440x1440") gb += 0.9;
     else if (cfg.compat_resolution == "3840x2160") gb += 1.5;
     else if (cfg.compat_resolution == "1280x720" || cfg.compat_resolution == "1280x800") gb -= 0.4;
+    else if (cfg.compat_resolution != "auto") {
+        int rw = 0;
+        int rh = 0;
+        if (ParseCompatResolution(cfg.compat_resolution, rw, rh)) {
+            const double scale = static_cast<double>(rw) * static_cast<double>(rh) / 2073600.0;
+            gb += std::clamp((scale - 1.0) * 0.65, -0.4, 1.5);
+        }
+    }
     if (cfg.compat_texture_detail == "1 level down") gb -= 0.9;
     else if (cfg.compat_texture_detail == "2 levels down") gb -= 1.6;
     if (cfg.compat_max_rt) gb += 0.7;
@@ -1513,7 +1643,10 @@ int CountNonDefaultCompatSettings(const LauncherConfig& cfg) {
     if (cfg.compat_console != d.compat_console) ++n;
     if (cfg.compat_renderer != d.compat_renderer) ++n;
     if (cfg.compat_resolution != d.compat_resolution) ++n;
+    if (cfg.compat_display != d.compat_display) ++n;
     if (cfg.compat_display_mode != d.compat_display_mode) ++n;
+    if (cfg.compat_hud_placement != d.compat_hud_placement) ++n;
+    if (cfg.compat_f10_style != d.compat_f10_style) ++n;
     if (cfg.compat_vsync != d.compat_vsync) ++n;
     if (cfg.compat_allow_tearing != d.compat_allow_tearing) ++n;
     if (cfg.compat_hdr != d.compat_hdr) ++n;
@@ -1550,6 +1683,8 @@ int CountNonDefaultCompatSettings(const LauncherConfig& cfg) {
     if (cfg.compat_max_rt != d.compat_max_rt) ++n;
     if (cfg.compat_neural_rendering != d.compat_neural_rendering) ++n;
     if (cfg.compat_nr_scale != d.compat_nr_scale) ++n;
+    if (cfg.compat_nr_style != d.compat_nr_style) ++n;
+    if (cfg.compat_nr_preset != d.compat_nr_preset) ++n;
     if (cfg.compat_nr_intensity != d.compat_nr_intensity) ++n;
     if (cfg.compat_nr_structure != d.compat_nr_structure) ++n;
     if (cfg.compat_nr_tone != d.compat_nr_tone) ++n;
@@ -1655,7 +1790,9 @@ constexpr RowMetaEntry kRowMetaTable[] = {
     {"s_rr", true, 0},
     {"s_mrt", true, 0},
     {"s_nr", true, 0},
-    {"s_nrs", true, 0},
+    {"s_nrs", true, 9},
+    {"##s_nrst", true, 0},
+    {"##s_nrpre", true, 0},
     {"##s_nri", true, 10},
     {"##s_nrst", true, 10},
     {"##s_nrt", true, 0},
@@ -1687,7 +1824,10 @@ constexpr RowMetaEntry kRowMetaTable[] = {
     {"s_afol", true, 0},
     // Display
     {"##s_res", true, 0},
+    {"##s_display", true, 0},
     {"s_disp", true, 0},
+    {"##s_hud", true, 0},
+    {"##s_f10", true, 0},
     {"s_vsync", true, 0},
     {"s_tear", true, 0},
     {"##s_fcap", false, -1},
@@ -1754,6 +1894,7 @@ constexpr RowMetaEntry kRowMetaTable[] = {
     {"##s_uiscl", false, 0},
     {"s_amin", false, 0},
     {"s_rwin", false, 1},
+    {"s_ptshow", false, 1},
     // Advanced
     {"##s_pw", true, 0},
     {"##s_stcap", false, 0},

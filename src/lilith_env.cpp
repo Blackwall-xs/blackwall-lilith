@@ -78,7 +78,12 @@ bool IsManagedCompatSwitch(std::string_view key) {
         "BWCOMPAT_NO_MODS",
         "BWCOMPAT_FRAME_RATE",
         "BWCOMPAT_RESOLUTION",
+        "BWCOMPAT_DISPLAY",
         "BWCOMPAT_DISPLAY_MODE",
+        "BWCOMPAT_HUD_PLACEMENT",
+        "BWCOMPAT_F10_STYLE",
+        "BWCOMPAT_NR_STYLE",
+        "BWCOMPAT_NR_PRESET",
         "BWCOMPAT_VSYNC",
         "BWCOMPAT_NO_TEARING",
         "BWCOMPAT_SMOOTH_FRAME_PACING",
@@ -525,6 +530,7 @@ EnvBuildResult BuildChildEnvironment(
         // BWCOMPAT_RESOLUTION stays env-driven because bwcompat's output_size()
         // and unlisted-resolution ultrawide patcher read it only from env.
         emit_if_not("BWCOMPAT_RESOLUTION", cfg.compat_resolution, "auto");
+        emit_if_not("BWCOMPAT_DISPLAY", cfg.compat_display, "auto");
         emit_if_not("BWCOMPAT_VSYNC", cfg.compat_vsync, "auto");
         if (cfg.compat_allow_tearing == "off") {
             result.env.emplace_back("BWCOMPAT_NO_TEARING", "1");

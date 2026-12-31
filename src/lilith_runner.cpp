@@ -715,8 +715,12 @@ bool ChildProcessRunner::Start(
         // Poll the exit code as well as waiting. A game that ended can stay
         // in Windows' kernel (a thread stuck in a driver) and never signal
         // its process handle; its exit code is known, so treat it as ended.
+        // Give the handle a short grace period to signal first: a normal exit
+        // can report its exit code a moment before the handle becomes signaled.
         DWORD exit_code = 1;
         bool held_by_windows = false;
+        bool exit_code_seen = false;
+        ULONGLONG exit_code_deadline = 0;
         for (;;) {
             const DWORD wait_res = WaitForSingleObject(static_cast<HANDLE>(process_handle_), 50);
             if (wait_res == WAIT_OBJECT_0) {
@@ -726,8 +730,13 @@ bool ChildProcessRunner::Start(
             DWORD code = STILL_ACTIVE;
             if (GetExitCodeProcess(static_cast<HANDLE>(process_handle_), &code) && code != STILL_ACTIVE) {
                 exit_code = code;
-                held_by_windows = true;
-                break;
+                if (!exit_code_seen) {
+                    exit_code_seen = true;
+                    exit_code_deadline = GetTickCount64() + 2000;
+                } else if (GetTickCount64() >= exit_code_deadline) {
+                    held_by_windows = true;
+                    break;
+                }
             }
         }
 
@@ -765,7 +774,7 @@ bool ChildProcessRunner::Start(
             if (log_file.is_open()) {
                 log_file << "[lilith] exit_code=" << exit_code
                          << " outcome=" << RunOutcomeName(outcome);
-                if (held_by_windows) {
+                if (held_by_windows && exit_code != 0) {
                     log_file << " (ended, still held by Windows; restart the PC to free it)";
                 }
                 log_file << "\n";

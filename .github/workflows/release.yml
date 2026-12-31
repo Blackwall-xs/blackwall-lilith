@@ -164,6 +164,7 @@ jobs:
         with:
           tag_name: v${{ needs.verify-version.outputs.version }}
           name: Lilith v${{ needs.verify-version.outputs.version }}
+          body_path: CHANGELOG.md
           files: |
             release-artifacts/lilith-v*.zip
             release-artifacts/lilith-v*.tar.gz

@@ -23,7 +23,7 @@ It drives **Blackwall Compatibility** (`bwcompat.exe`) from a single frameless i
 
 ## Versioning
 
-The current version in `VERSION` is `0.0.1`. Releases are published from this repository (`Blackwall-xs/blackwall-lilith`), separate from `Blackwall-xs/blackwall-core`. Patch releases follow `0.0.2` through `0.0.9`, then `0.1.0`.
+The current version in `VERSION` is `0.0.2`. Releases are published from this repository (`Blackwall-xs/blackwall-lilith`), separate from `Blackwall-xs/blackwall-core`. Patch releases follow `0.0.2` through `0.0.9`, then `0.1.0`.
 
 ## Build
 
