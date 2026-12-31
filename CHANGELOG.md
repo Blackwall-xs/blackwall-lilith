@@ -12,6 +12,7 @@
 - HUD placement, F10 style, Neural Rendering style, Neural Rendering preset and 25-100% scale (default 70%), playtime visibility toggle and PS5 Pro ray tracing profile.
 - Windows release zip bundles the Blackwall Compatibility runtime (`bwcompat.exe`) beside `lilith-launcher.exe`, so a fresh download can play without a separate runtime download.
 - Windows release zip bundles the AMD FidelityFX runtime (`fsr/`) and its license.
+- Windows release zip bundles the full Blackwall Compatibility runtime: `bwcompat.exe` with the native renderer embedded, compiled `shader-replace/`, `native/` (`bwcompat-native.exe`, `bwcompat_native.dll`, `D3D12/D3D12Core.dll`), `scripts/get-runtimes.ps1`, `licenses/`, `ATTRIBUTION.md`, `CREDITS.md` and `RUNTIME-CHANGELOG.md`.
 
 ### Changed
 

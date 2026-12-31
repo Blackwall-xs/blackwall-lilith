@@ -39,7 +39,7 @@ To build only the library and unit tests without fetching SDL3 or Dear ImGui, pa
 
 ## Bundled Windows runtime
 
-The Windows release archive ships everything needed beside `lilith-launcher.exe`: the Blackwall Compatibility runtime (`bwcompat.exe`) and AMD's FidelityFX SDK v2.4.0 runtime DLLs in `fsr/`. The launcher discovers the sibling `bwcompat.exe` automatically when `runner_path` is empty. The game package itself is not included.
+The Windows release archive ships everything needed beside `lilith-launcher.exe`: the Blackwall Compatibility runtime (`bwcompat.exe`) with the native renderer binaries embedded, the compiled shader replacements in `shader-replace/`, the native renderer builder in `native/` (`bwcompat-native.exe`, `bwcompat_native.dll` and `D3D12/D3D12Core.dll`), `scripts/get-runtimes.ps1` to fetch and verify the official runtimes, third-party licences in `licenses/`, `ATTRIBUTION.md`, `CREDITS.md`, and AMD's FidelityFX SDK v2.4.0 runtime DLLs in `fsr/`. The launcher discovers the sibling `bwcompat.exe` automatically when `runner_path` is empty. The game package itself is not included.
 
 ## Bundled Windows FSR runtime
 

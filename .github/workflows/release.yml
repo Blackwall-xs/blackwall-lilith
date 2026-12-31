@@ -53,19 +53,57 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Blackwall-xs/blackwall-compatibility
-          # port/tequila-v100: F10 keyboard-only menu and settings round-trip fixes.
-          ref: e725797ef2ab48f9493c2b8b62661fffec0f31a7
+          # port/tequila-v100: release docs, licenses and get-runtimes script.
+          ref: 52cb39156500d8d5fc1ec40564704c8f8309febc
           path: blackwall-compatibility
+
+      - name: Fetch D3D12 runtime for native bundling
+        working-directory: blackwall-compatibility
+        shell: pwsh
+        run: ./scripts/get-runtimes.ps1 -Destination "$env:RUNNER_TEMP\bwcompat-d3d12" -Components D3D12
+
+      - name: Build native renderer
+        working-directory: blackwall-compatibility
+        shell: pwsh
+        run: |
+          cargo build --release --locked --manifest-path native/Cargo.toml -p bwcompat-native-app --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked --manifest-path native/Cargo.toml -p bwcompat-native-app --bin bwcompat-native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build bwcompat Windows runtime
         working-directory: blackwall-compatibility
-        run: cargo build --profile dist -p bwcompat --bin bwcompat
+        shell: pwsh
+        run: |
+          $env:BWCOMPAT_NATIVE_DIR = (Resolve-Path "native\target\release").Path
+          $env:BWCOMPAT_NATIVE_D3D12 = (Resolve-Path "$env:RUNNER_TEMP\bwcompat-d3d12\D3D12\D3D12Core.dll").Path
+          cargo build --profile dist --features native-pack -p bwcompat --bin bwcompat
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage Windows runtime payload
+        working-directory: blackwall-compatibility
+        shell: pwsh
+        run: |
+          $stage = "release-runtime-windows-x64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target\dist\bwcompat.exe" "$stage\bwcompat.exe"
+          Copy-Item -Recurse -Force "target\shader-replace" "$stage\shader-replace"
+          New-Item -ItemType Directory -Force -Path "$stage\native\D3D12" | Out-Null
+          Copy-Item "native\target\release\bwcompat_native.dll" "$stage\native\bwcompat_native.dll"
+          Copy-Item "native\target\release\bwcompat-native.exe" "$stage\native\bwcompat-native.exe"
+          Copy-Item "$env:RUNNER_TEMP\bwcompat-d3d12\D3D12\D3D12Core.dll" "$stage\native\D3D12\D3D12Core.dll"
+          New-Item -ItemType Directory -Force -Path "$stage\scripts" | Out-Null
+          Copy-Item "scripts\get-runtimes.ps1" "$stage\scripts\get-runtimes.ps1"
+          Copy-Item -Recurse -Force "licenses" "$stage\licenses"
+          foreach ($doc in @("ATTRIBUTION.md", "CHANGELOG.md", "CREDITS.md", "README.md", "LICENSE")) {
+            Copy-Item $doc "$stage\$doc"
+          }
 
       - name: Upload Windows runtime artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-runtime-windows-x64
-          path: blackwall-compatibility/target/dist/bwcompat.exe
+          path: blackwall-compatibility/release-runtime-windows-x64
           if-no-files-found: error
 
   build-windows-x64:
@@ -102,9 +140,13 @@ jobs:
           $stage = "dist/stage"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "build/lilith-launcher.exe" "$stage/lilith-launcher.exe"
-          Copy-Item "dist/runtime/bwcompat.exe" "$stage/bwcompat.exe"
           Copy-Item "LICENSE" "$stage/LICENSE"
           Copy-Item "README.md" "$stage/README.md"
+          Copy-Item -Recurse -Force "dist/runtime/*" $stage
+          Move-Item -Force "$stage/README.md" "$stage/RUNTIME-README.md"
+          Move-Item -Force "$stage/CHANGELOG.md" "$stage/RUNTIME-CHANGELOG.md"
+          Remove-Item -Force "$stage/LICENSE" -ErrorAction SilentlyContinue
+          Copy-Item "LICENSE" "$stage/LICENSE"
           ./scripts/fetch-amd-fidelityfx.ps1 -Destination "$stage/fsr"
           & "$stage/lilith-launcher.exe" --version
           & "$stage/bwcompat.exe" --version
