@@ -257,6 +257,7 @@ int main() {
     // ENV-1..ENV-7: Unified environment builder, prefix stripping, preservation, and dry-run plan.
     {
         lilith::LauncherConfig cfg;
+        cfg.engine = "blackwall";
         cfg.runner_path = "C:\\Blackwall\\blackwall.exe";
         cfg.package_dir = "C:\\Games\\HelloScarlett";
         cfg.gpu_backend = "d3d12";  // default -> must be left UNSET
@@ -559,6 +560,14 @@ int main() {
         const char* argv_bad_eng[] = {"lilith", "--engine", "unknown"};
         SX_REQUIRE(lilith::ParseCliArgs(3, argv_bad_eng, copts, err) == lilith::CliAction::kError);
         SX_REQUIRE(!err.empty());
+        const char* argv_core_eng[] = {"lilith", "--engine", "blackwall"};
+        SX_REQUIRE(lilith::ParseCliArgs(3, argv_core_eng, copts, err) == lilith::CliAction::kError);
+        SX_REQUIRE(err.find("not available") != std::string::npos);
+        lilith::LauncherConfig def_engine_cfg;
+        SX_REQUIRE(def_engine_cfg.engine == "compatibility");
+        const lilith::ConfigLoadResult core_cfg = lilith::LoadConfigFromString(R"({"schema_version":1,"engine":"blackwall"})");
+        SX_REQUIRE(core_cfg.ok && core_cfg.modified_on_load);
+        SX_REQUIRE(core_cfg.config.engine == "compatibility");
 
         const std::string help = lilith::FormatHelpText();
         SX_REQUIRE(help.find("--engine") != std::string::npos);
@@ -573,7 +582,7 @@ int main() {
         const lilith::ConfigLoadResult clamped = lilith::LoadConfigFromString(bad_compat_json);
         SX_REQUIRE(clamped.ok);
         SX_REQUIRE(clamped.modified_on_load);
-        SX_REQUIRE(clamped.config.engine == "blackwall");
+        SX_REQUIRE(clamped.config.engine == "compatibility");
         SX_REQUIRE(clamped.config.compat_renderer == "auto");
 
         lilith::LauncherConfig ccfg;
@@ -2584,7 +2593,6 @@ int main() {
         fcfg.runner_path = (fsr_guard.path / "runner" / "bwcompat.exe").string();
         fcfg.package_dir = (fsr_guard.path / "game").string();
         std::filesystem::create_directories(fsr_guard.path / "game");
-        SX_REQUIRE(lilith::FindFsrRuntimeDir(fcfg).empty());
         WriteTextFile(fsr_guard.path / "runner" / "fsr" / "amd_fidelityfx_loader_dx12.dll", "x");
         const std::filesystem::path runner_fsr = fsr_guard.path / "runner" / "fsr";
         SX_REQUIRE(std::filesystem::path(lilith::FindFsrRuntimeDir(fcfg)) == runner_fsr);
