@@ -10,6 +10,7 @@
 - Compatibility resolution presets now include `3840x1200`, plus custom `WxH` resolutions in 640..7680 x 360..4320.
 - Display monitor selector (`compat_display`, auto or 1..16) and in-game display selection via `BWCOMPAT_DISPLAY`.
 - HUD placement, F10 style, Neural Rendering style, Neural Rendering preset and 25-100% scale (default 70%), playtime visibility toggle and PS5 Pro ray tracing profile.
+- Windows release zip bundles the Blackwall Compatibility runtime (`bwcompat.exe`) beside `lilith-launcher.exe`, so a fresh download can play without a separate runtime download.
 - Windows release zip bundles the AMD FidelityFX runtime (`fsr/`) and its license.
 
 ### Changed

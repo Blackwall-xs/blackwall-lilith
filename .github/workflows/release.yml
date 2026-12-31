@@ -45,8 +45,31 @@ jobs:
             fi
           fi
 
-  build-windows-x64:
+  build-runtime-windows:
     needs: verify-version
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Blackwall-xs/blackwall-compatibility
+          # port/tequila-v100: F10 keyboard-only menu and settings round-trip fixes.
+          ref: e725797ef2ab48f9493c2b8b62661fffec0f31a7
+          path: blackwall-compatibility
+
+      - name: Build bwcompat Windows runtime
+        working-directory: blackwall-compatibility
+        run: cargo build --profile dist -p bwcompat --bin bwcompat
+
+      - name: Upload Windows runtime artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-runtime-windows-x64
+          path: blackwall-compatibility/target/dist/bwcompat.exe
+          if-no-files-found: error
+
+  build-windows-x64:
+    needs: [verify-version, build-runtime-windows]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -66,6 +89,12 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      - name: Download Windows runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: release-runtime-windows-x64
+          path: dist/runtime
+
       - name: Package Windows x64 archive
         shell: pwsh
         run: |
@@ -73,10 +102,12 @@ jobs:
           $stage = "dist/stage"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "build/lilith-launcher.exe" "$stage/lilith-launcher.exe"
+          Copy-Item "dist/runtime/bwcompat.exe" "$stage/bwcompat.exe"
           Copy-Item "LICENSE" "$stage/LICENSE"
           Copy-Item "README.md" "$stage/README.md"
           ./scripts/fetch-amd-fidelityfx.ps1 -Destination "$stage/fsr"
           & "$stage/lilith-launcher.exe" --version
+          & "$stage/bwcompat.exe" --version
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/lilith-v${ver}-windows-x64.zip" -Force
 
       - name: Upload Windows x64 artifact

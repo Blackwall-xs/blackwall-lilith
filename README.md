@@ -37,6 +37,10 @@ ctest --test-dir build --output-on-failure
 
 To build only the library and unit tests without fetching SDL3 or Dear ImGui, pass `-DLILITH_BUILD_GUI=OFF`.
 
+## Bundled Windows runtime
+
+The Windows release archive ships everything needed beside `lilith-launcher.exe`: the Blackwall Compatibility runtime (`bwcompat.exe`) and AMD's FidelityFX SDK v2.4.0 runtime DLLs in `fsr/`. The launcher discovers the sibling `bwcompat.exe` automatically when `runner_path` is empty. The game package itself is not included.
+
 ## Bundled Windows FSR runtime
 
 The Windows release archive ships AMD's FidelityFX SDK v2.4.0 runtime DLLs (`amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll`) in `fsr/` beside `lilith-launcher.exe`, together with AMD's license at `fsr/amd-fidelityfx-license.md`. When the FSR runtime folder setting is empty the launcher finds this `fsr/` folder automatically, so FSR upscaling and frame generation work without a manual path.
