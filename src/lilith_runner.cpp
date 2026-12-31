@@ -745,8 +745,13 @@ bool ChildProcessRunner::Start(
             std::lock_guard<std::mutex> lock(state_mutex_);
             if (stage_ == LaunchStage::kWarmup && outcome == RunOutcome::kClean &&
                 !result_.has_warmup_summary && result_.named_failure.empty()) {
-                result_.named_failure = "warmup-malformed: missing [warmup] summary line";
-                outcome = RunOutcome::kCrashed;
+                // The compatibility prepare-shaders helper ends with a
+                // `prepared X/Y shaders (...)` line instead of `[warmup]`.
+                // That summary is enough for a clean warm-up.
+                if (!prepare_progress_.saw_summary) {
+                    result_.named_failure = "warmup-malformed: missing [warmup] summary line";
+                    outcome = RunOutcome::kCrashed;
+                }
             } else if (stage_ == LaunchStage::kWarmup && !result_.named_failure.empty()) {
                 outcome = RunOutcome::kCrashed;
             }

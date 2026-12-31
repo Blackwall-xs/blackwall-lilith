@@ -189,6 +189,8 @@ struct LauncherConfig {
     std::vector<std::pair<std::string, std::string>> compat_engine_overrides;
     std::string preflight_dismissed;  // comma-separated dismissed pre-flight checklist ids
     bool offline_mode = false;        // skip all optional network checks/downloads
+    std::string mod_sources;          // user-added marketplace source URLs, one per line
+    bool mod_update_check_startup = true;  // check mod updates at launcher startup
 
     // LC-1: Unknown keys preserved in memory and round-tripped on save.
     std::vector<std::pair<std::string, json::Value>> unknown_fields;

@@ -351,6 +351,8 @@ const std::vector<ConfigFieldDesc>& GetConfigSchemaTable() {
         {"compat_engine_overrides", ConfigFieldType::kString, "", 0, 0, nullptr, "key/value map for [untested] settings.ini"},
         {"preflight_dismissed", ConfigFieldType::kString, "", 0, 0, nullptr, "comma-separated dismissed pre-flight ids"},
         {"offline_mode", ConfigFieldType::kBool, "false", 0, 1, nullptr, "boolean"},
+        {"mod_sources", ConfigFieldType::kString, "", 0, 0, nullptr, "user-added mod marketplace source URLs, one per line"},
+        {"mod_update_check_startup", ConfigFieldType::kBool, "true", 0, 1, nullptr, "boolean"},
     };
     return kTable;
 }
@@ -770,6 +772,8 @@ ConfigLoadResult LoadConfigFromString(std::string_view json_text) {
     read_string("compat_custom_env", cfg.compat_custom_env);
     read_string("preflight_dismissed", cfg.preflight_dismissed);
     read_bool("offline_mode", false, cfg.offline_mode);
+    read_string("mod_sources", cfg.mod_sources);
+    read_bool("mod_update_check_startup", true, cfg.mod_update_check_startup);
     read_enum("compat_ui_scale", kAllowedUiScale, "auto", cfg.compat_ui_scale);
     read_bool("compat_auto_minimize", false, cfg.compat_auto_minimize);
     read_bool("compat_remember_window", true, cfg.compat_remember_window);
@@ -933,6 +937,8 @@ std::string SerializeConfig(const LauncherConfig& cfg) {
     obj.Set("compat_custom_env", json::Value::MakeString(cfg.compat_custom_env));
     if (!cfg.preflight_dismissed.empty()) obj.Set("preflight_dismissed", json::Value::MakeString(cfg.preflight_dismissed));
     obj.Set("offline_mode", json::Value::MakeBool(cfg.offline_mode));
+    if (!cfg.mod_sources.empty()) obj.Set("mod_sources", json::Value::MakeString(cfg.mod_sources));
+    obj.Set("mod_update_check_startup", json::Value::MakeBool(cfg.mod_update_check_startup));
     obj.Set("compat_ui_scale", json::Value::MakeString(cfg.compat_ui_scale));
     obj.Set("compat_auto_minimize", json::Value::MakeBool(cfg.compat_auto_minimize));
     obj.Set("compat_remember_window", json::Value::MakeBool(cfg.compat_remember_window));

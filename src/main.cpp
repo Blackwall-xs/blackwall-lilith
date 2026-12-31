@@ -9,6 +9,7 @@
 #include "lilith_multiplayer.hpp"
 #include "lilith_preflight.hpp"
 #include "lilith_mods.hpp"
+#include "lilith_market.hpp"
 #include "lilith_shaders.hpp"
 #include "lilith_benchmark.hpp"
 #include "lilith_selftest.hpp"
@@ -24,11 +25,13 @@
 #include "imgui_impl_sdlrenderer3.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <filesystem>
 #include <mutex>
@@ -1508,6 +1511,367 @@ int main(int argc, char** argv) {
     std::thread mp_servers_thread;
     std::thread mp_install_thread;
 
+    // Mod marketplace and recommended mods (Blackwall Compatibility).
+    std::mutex market_mutex;
+    std::atomic<bool> market_busy{false};
+    std::string market_status;
+    std::uint32_t market_status_col = kColOk;
+    std::map<std::string, lilith::RecommendedLatest> market_rec_latest;
+    std::map<std::string, std::string> market_outdated;  // state key -> newer version
+    std::map<std::string, lilith::MarketMod> market_state_mods;  // state key -> mod info from the last check
+    std::vector<lilith::MarketMod> market_mods;
+    std::string market_list_source_id;
+    std::string market_list_msg;
+    std::uint32_t market_list_col = kColTextMuted;
+    int market_list_page = 1;
+    std::string market_pending_open_url;
+    bool market_startup_checked = false;
+    bool market_list_loaded_once = false;
+    int market_source_sel = 0;
+    char market_source_input[512] = {};
+    std::thread market_thread;
+
+    auto market_mods_dir = [&]() -> std::filesystem::path {
+        const bool compat = (cfg.engine == "compatibility");
+        const std::filesystem::path pd = lilith::EngineProfileDir(cfg.data_root, cfg.engine);
+        return (compat && !cfg.compat_mods_dir.empty()) ? std::filesystem::path(cfg.compat_mods_dir) : pd / "mods";
+    };
+    auto market_all_sources = [&]() {
+        std::vector<lilith::MarketSource> all = lilith::BuiltinMarketSources();
+        std::string perr;
+        const auto user = lilith::ParseUserSources(cfg.mod_sources, perr);
+        all.insert(all.end(), user.begin(), user.end());
+        return all;
+    };
+    auto market_set_status = [&](const std::string& msg, std::uint32_t col) {
+        std::lock_guard<std::mutex> lk(market_mutex);
+        market_status = msg;
+        market_status_col = col;
+    };
+    auto market_launch = [&](std::function<void()> job) -> bool {
+        if (market_busy.exchange(true)) return false;
+        if (market_thread.joinable()) market_thread.join();
+        market_thread = std::thread([&, job = std::move(job)]() {
+            try {
+                job();
+            } catch (const std::exception& e) {
+                market_set_status(std::string("Mod task failed: ") + e.what(), kColFail);
+            } catch (...) {
+                market_set_status("Mod task failed.", kColFail);
+            }
+            market_busy.store(false);
+        });
+        return true;
+    };
+    auto market_do_recommended = [&](lilith::RecommendedMod rec, const std::filesystem::path& mdir, bool offline,
+                                     std::string* open_url_out) -> lilith::MarketInstallResult {
+        lilith::MarketInstallResult res;
+        lilith::RecommendedLatest latest;
+        {
+            std::lock_guard<std::mutex> lk(market_mutex);
+            const auto it = market_rec_latest.find(rec.id);
+            if (it != market_rec_latest.end()) latest = it->second;
+        }
+        if (latest.version.empty() && latest.sha256.empty()) {
+            if (offline) {
+                res.status = lilith::MarketInstallStatus::kOffline;
+                res.detail = "Offline mode is on; downloads are skipped.";
+                return res;
+            }
+            std::string err;
+            if (!lilith::FetchRecommendedLatest(rec.id, latest, err)) {
+                res.detail = err.empty() ? "Could not check the latest version." : err;
+                return res;
+            }
+            {
+                std::lock_guard<std::mutex> lk(market_mutex);
+                market_rec_latest[rec.id] = latest;
+            }
+        }
+        if (latest.needs_browser) {
+            if (!latest.file_name.empty()) {
+                const auto found = lilith::FindDownloadedModFile(latest.file_name, lilith::DefaultDownloadDirs());
+                if (!found.empty()) res = lilith::InstallRecommendedFromFile(rec, latest, found, mdir, nullptr);
+            }
+            if (res.status != lilith::MarketInstallStatus::kOk) {
+                res.status = lilith::MarketInstallStatus::kNeedsBrowser;
+                res.detail = rec.manual_note.empty() ? "This site needs a browser login to download." : rec.manual_note;
+                if (open_url_out != nullptr) *open_url_out = rec.page_url;
+            }
+        } else {
+            res = lilith::InstallRecommendedMod(rec, latest, mdir, offline, nullptr);
+            if (res.status == lilith::MarketInstallStatus::kNeedsBrowser && open_url_out != nullptr) *open_url_out = rec.page_url;
+        }
+        if (res.status == lilith::MarketInstallStatus::kOk) {
+            std::lock_guard<std::mutex> lk(market_mutex);
+            market_outdated.erase("rec:" + rec.id);
+        }
+        return res;
+    };
+    auto market_do_market_mod = [&](lilith::MarketMod mod, const std::filesystem::path& mdir, bool offline,
+                                    std::string* open_url_out) -> lilith::MarketInstallResult {
+        lilith::MarketInstallResult res;
+        if (offline) {
+            res.status = lilith::MarketInstallStatus::kOffline;
+            res.detail = "Offline mode is on; downloads are skipped.";
+            return res;
+        }
+        if (mod.download_url.empty() || mod.needs_browser) {
+            lilith::MarketMod enriched = mod;
+            if (enriched.file_name.empty() || enriched.sha256.empty() || enriched.version.empty()) {
+                std::string err;
+                lilith::EnrichMarketMod(enriched, err);
+            }
+            if (!enriched.file_name.empty()) {
+                const auto found = lilith::FindDownloadedModFile(enriched.file_name, lilith::DefaultDownloadDirs());
+                if (!found.empty()) res = lilith::InstallMarketModFromFile(enriched, found, mdir, nullptr);
+            }
+            if (res.status != lilith::MarketInstallStatus::kOk) {
+                res.status = lilith::MarketInstallStatus::kNeedsBrowser;
+                res.detail = "Open the mod page, download the file, then press Install again.";
+                if (open_url_out != nullptr) *open_url_out = enriched.page_url.empty() ? mod.page_url : enriched.page_url;
+            }
+        } else {
+            res = lilith::InstallMarketMod(mod, mdir, offline, nullptr);
+        }
+        if (res.status == lilith::MarketInstallStatus::kOk) {
+            std::lock_guard<std::mutex> lk(market_mutex);
+            const std::string key = mod.source_id.empty() ? mod.id : mod.source_id + ":" + mod.id;
+            market_outdated.erase(key);
+        }
+        return res;
+    };
+    auto market_check_updates = [&](bool startup) {
+        const std::filesystem::path mdir = market_mods_dir();
+        const bool offline = cfg.offline_mode;
+        if (!market_launch([&, mdir, offline, startup]() {
+                if (offline) {
+                    market_set_status("Offline mode is on: mod update check skipped.", kColWarn);
+                    return;
+                }
+                int checked = 0, failed = 0, updates = 0;
+                std::map<std::string, lilith::RecommendedLatest> lf;
+                std::map<std::string, std::string> outd;
+                std::map<std::string, lilith::MarketMod> seen;
+                const lilith::MarketState st = lilith::LoadMarketState(mdir);
+                for (const auto& rec : lilith::RecommendedCompatibilityMods()) {
+                    std::string err;
+                    lilith::RecommendedLatest latest;
+                    if (!lilith::FetchRecommendedLatest(rec.id, latest, err)) {
+                        ++failed;
+                        continue;
+                    }
+                    ++checked;
+                    lf[rec.id] = latest;
+                    const auto it = st.find("rec:" + rec.id);
+                    if (it != st.end() && !it->second.version.empty() && !latest.version.empty() &&
+                        lilith::CompareModVersions(it->second.version, latest.version) < 0) {
+                        outd["rec:" + rec.id] = latest.version;
+                        ++updates;
+                    }
+                }
+                for (const auto& kv : st) {
+                    if (kv.first.rfind("rec:", 0) == 0 || kv.second.page_url.empty()) continue;
+                    lilith::MarketMod mm;
+                    mm.page_url = kv.second.page_url;
+                    const std::size_t colon = kv.first.find(':');
+                    if (colon != std::string::npos) mm.id = kv.first.substr(colon + 1);
+                    std::string err;
+                    if (!lilith::EnrichMarketMod(mm, err)) continue;
+                    seen[kv.first] = mm;
+                    if (!mm.version.empty() && !kv.second.version.empty() &&
+                        lilith::CompareModVersions(kv.second.version, mm.version) < 0) {
+                        outd[kv.first] = mm.version;
+                        ++updates;
+                    }
+                }
+                std::string msg = updates > 0
+                    ? (std::to_string(updates) + " mod update(s) available (" + std::to_string(checked) + " checked).")
+                    : ("Mods are up to date (" + std::to_string(checked) + " checked).");
+                if (failed > 0) msg += " " + std::to_string(failed) + " check(s) failed.";
+                {
+                    std::lock_guard<std::mutex> lk(market_mutex);
+                    market_rec_latest = lf;
+                    market_outdated = outd;
+                    market_state_mods = seen;
+                    market_status = msg;
+                    market_status_col = updates > 0 ? kColWarn : (failed > 0 ? kColWarn : kColOk);
+                }
+                log_buffer.Push(updates > 0 ? lilith::LogSignal::kWarn : lilith::LogSignal::kPass, "market", msg);
+                (void)startup;
+            })) {
+            if (!startup) market_set_status("A mod task is already running.", kColWarn);
+        }
+    };
+    auto market_fetch_listing = [&](lilith::MarketSource src, int page) {
+        const bool offline = cfg.offline_mode;
+        if (!market_launch([&, src, page, offline]() {
+                if (offline) {
+                    std::lock_guard<std::mutex> lk(market_mutex);
+                    market_list_msg = "Offline mode is on: the marketplace is not fetched.";
+                    market_list_col = kColWarn;
+                    return;
+                }
+                std::vector<lilith::MarketMod> mods;
+                std::string err;
+                const bool ok = lilith::FetchMarketSourcePage(src, page, mods, err);
+                std::lock_guard<std::mutex> lk(market_mutex);
+                market_list_source_id = src.id;
+                market_list_page = page;
+                if (ok) {
+                    market_mods = std::move(mods);
+                    market_list_msg = std::to_string(market_mods.size()) + " mods from " + src.name + " (page " +
+                                      std::to_string(page) + ")";
+                    market_list_col = kColTextMuted;
+                } else {
+                    if (page == 1) market_mods.clear();
+                    market_list_msg = err.empty() ? "Could not load the mod list." : err;
+                    market_list_col = kColFail;
+                }
+            })) {
+            market_set_status("A mod task is already running.", kColWarn);
+        }
+    };
+    auto market_install_recommended = [&](lilith::RecommendedMod rec) {
+        const std::filesystem::path mdir = market_mods_dir();
+        const bool offline = cfg.offline_mode;
+        if (!market_launch([&, rec, mdir, offline]() {
+                std::string open_url;
+                const lilith::MarketInstallResult res = market_do_recommended(rec, mdir, offline, &open_url);
+                if (!open_url.empty()) {
+                    std::lock_guard<std::mutex> lk(market_mutex);
+                    market_pending_open_url = open_url;
+                }
+                market_set_status(res.detail, res.status == lilith::MarketInstallStatus::kOk ? kColOk
+                                           : (res.status == lilith::MarketInstallStatus::kNeedsBrowser ? kColWarn : kColFail));
+                if (res.status == lilith::MarketInstallStatus::kOk) {
+                    log_buffer.Push(lilith::LogSignal::kPass, "market", res.detail);
+                }
+            })) {
+            market_set_status("A mod task is already running.", kColWarn);
+        }
+    };
+    auto market_install_market_mod = [&](lilith::MarketMod mod) {
+        const std::filesystem::path mdir = market_mods_dir();
+        const bool offline = cfg.offline_mode;
+        if (!market_launch([&, mod, mdir, offline]() {
+                std::string open_url;
+                const lilith::MarketInstallResult res = market_do_market_mod(mod, mdir, offline, &open_url);
+                if (!open_url.empty()) {
+                    std::lock_guard<std::mutex> lk(market_mutex);
+                    market_pending_open_url = open_url;
+                }
+                market_set_status(res.detail, res.status == lilith::MarketInstallStatus::kOk ? kColOk
+                                           : (res.status == lilith::MarketInstallStatus::kNeedsBrowser ? kColWarn : kColFail));
+                if (res.status == lilith::MarketInstallStatus::kOk) {
+                    log_buffer.Push(lilith::LogSignal::kPass, "market", res.detail);
+                }
+            })) {
+            market_set_status("A mod task is already running.", kColWarn);
+        }
+    };
+    auto market_update_all = [&]() {
+        const std::filesystem::path mdir = market_mods_dir();
+        const bool offline = cfg.offline_mode;
+        std::vector<std::string> rec_ids;
+        std::vector<std::string> other_keys;
+        std::vector<lilith::MarketMod> snapshot;
+        std::map<std::string, lilith::MarketMod> state_mods;
+        {
+            std::lock_guard<std::mutex> lk(market_mutex);
+            for (const auto& kv : market_outdated) {
+                if (kv.first.rfind("rec:", 0) == 0) rec_ids.push_back(kv.first.substr(4));
+                else other_keys.push_back(kv.first);
+            }
+            snapshot = market_mods;
+            state_mods = market_state_mods;
+        }
+        if (!market_launch([&, mdir, offline, rec_ids, other_keys, snapshot, state_mods]() {
+                if (offline) {
+                    market_set_status("Offline mode is on; updates are skipped.", kColWarn);
+                    return;
+                }
+                int ok = 0, manual = 0, failed = 0;
+                std::string last_detail;
+                std::string open_url;
+                for (const auto& id : rec_ids) {
+                    const lilith::RecommendedMod* r = lilith::FindRecommendedMod(id);
+                    if (r == nullptr) continue;
+                    std::string u;
+                    const lilith::MarketInstallResult res = market_do_recommended(*r, mdir, offline, &u);
+                    if (res.status == lilith::MarketInstallStatus::kOk) ++ok;
+                    else if (res.status == lilith::MarketInstallStatus::kNeedsBrowser) {
+                        ++manual;
+                        if (open_url.empty()) open_url = u;
+                    } else {
+                        ++failed;
+                        last_detail = res.detail;
+                    }
+                }
+                for (const auto& key : other_keys) {
+                    const std::size_t colon = key.find(':');
+                    const std::string prefix = colon == std::string::npos ? std::string() : key.substr(0, colon);
+                    const std::string id = colon == std::string::npos ? key : key.substr(colon + 1);
+                    bool have = false;
+                    lilith::MarketMod mm;
+                    for (const auto& s : snapshot) {
+                        if (s.source_id == prefix && s.id == id) {
+                            mm = s;
+                            have = true;
+                            break;
+                        }
+                    }
+                    if (!have) {
+                        const auto it = state_mods.find(key);
+                        if (it != state_mods.end()) {
+                            mm = it->second;
+                            have = true;
+                        }
+                    }
+                    if (!have) {
+                        if (prefix == "gta6-mods-fr") {
+                            mm.source_id = prefix;
+                            mm.source_name = "gta6-mods.fr";
+                            mm.id = id;
+                            mm.page_url = std::string(lilith::kGta6ModsFrBase) + "/en/mods/";
+                            have = true;
+                        } else if (prefix == "gta6modding") {
+                            mm.source_id = prefix;
+                            mm.source_name = "gta6modding.net";
+                            mm.id = id;
+                            mm.page_url = std::string(lilith::kGta6ModdingBase) + "/en/mods/" + id;
+                            have = true;
+                        }
+                    }
+                    if (!have) {
+                        ++manual;
+                        continue;
+                    }
+                    std::string u;
+                    const lilith::MarketInstallResult res = market_do_market_mod(mm, mdir, offline, &u);
+                    if (res.status == lilith::MarketInstallStatus::kOk) ++ok;
+                    else if (res.status == lilith::MarketInstallStatus::kNeedsBrowser) {
+                        ++manual;
+                        if (open_url.empty()) open_url = u;
+                    } else {
+                        ++failed;
+                        last_detail = res.detail;
+                    }
+                }
+                if (!open_url.empty()) {
+                    std::lock_guard<std::mutex> lk(market_mutex);
+                    market_pending_open_url = open_url;
+                }
+                std::string msg = "Updated " + std::to_string(ok) + " mod(s).";
+                if (manual > 0) msg += " " + std::to_string(manual) + " need a manual download.";
+                if (failed > 0) msg += " " + std::to_string(failed) + " failed" + (last_detail.empty() ? "" : ": " + last_detail);
+                market_set_status(msg, failed > 0 ? kColFail : (manual > 0 ? kColWarn : kColOk));
+                log_buffer.Push(failed > 0 ? lilith::LogSignal::kWarn : lilith::LogSignal::kPass, "market", msg);
+            })) {
+            market_set_status("A mod task is already running.", kColWarn);
+        }
+    };
+
     {
         const std::filesystem::path startup_logs_dir = std::filesystem::path(cfg.data_root) / "logs";
         const lilith::UncleanEndMarkerInfo prev_marker = lilith::ReadUncleanEndMarker(startup_logs_dir);
@@ -2752,6 +3116,22 @@ int main(int argc, char** argv) {
 
         const bool is_running = child_runner.IsRunning();
         const bool is_compat = (cfg.engine == "compatibility");
+        // Mod update check at launcher startup (once per session).
+        if (!market_startup_checked && !is_running) {
+            market_startup_checked = true;
+            if (is_compat && cfg.mod_update_check_startup && !cfg.offline_mode && !cfg.data_root.empty()) {
+                market_check_updates(true);
+            }
+        }
+        {
+            // Open a mod page in the browser when a worker asks for it.
+            std::string pending_url;
+            {
+                std::lock_guard<std::mutex> lk(market_mutex);
+                pending_url.swap(market_pending_open_url);
+            }
+            if (!pending_url.empty()) SDL_OpenURL(pending_url.c_str());
+        }
         const bool runner_ok = FileExistsSafe(cfg.runner_path);
         const std::filesystem::path profile_dir = lilith::EngineProfileDir(cfg.data_root, cfg.engine);
         std::string pkg_err_live;
@@ -5001,6 +5381,311 @@ int main(int argc, char** argv) {
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgba(0x09090DFFU, 0.94f));
                 ImGui::BeginChild("ModsList", ImVec2(cw, ch - 340.0f * s), ImGuiChildFlags_Borders);
                 ImGui::Dummy(ImVec2(0.0f, 10.0f * s));
+                if (is_compat) {
+                    std::string m_status;
+                    std::uint32_t m_status_col = kColOk;
+                    std::map<std::string, lilith::RecommendedLatest> m_latest;
+                    std::map<std::string, std::string> m_outdated;
+                    std::vector<lilith::MarketMod> m_list;
+                    std::string m_list_msg;
+                    std::uint32_t m_list_col = kColTextMuted;
+                    int m_list_page = 1;
+                    bool m_busy = market_busy.load();
+                    {
+                        std::lock_guard<std::mutex> lk(market_mutex);
+                        m_status = market_status;
+                        m_status_col = market_status_col;
+                        m_latest = market_rec_latest;
+                        m_outdated = market_outdated;
+                        m_list = market_mods;
+                        m_list_msg = market_list_msg;
+                        m_list_col = market_list_col;
+                        m_list_page = market_list_page;
+                    }
+                    // Installed records, re-read from disk periodically and after actions.
+                    static lilith::MarketState market_state_cache;
+                    static Uint64 market_state_read_ms = 0;
+                    const Uint64 market_now_ms = SDL_GetTicks();
+                    if (market_now_ms < market_state_read_ms || market_now_ms - market_state_read_ms > 400) {
+                        market_state_cache = lilith::LoadMarketState(active_mods_dir);
+                        market_state_read_ms = market_now_ms;
+                    }
+
+                    // --- Recommended mods (Compatibility mode) ---
+                    ImGui::SetCursorPosX(18.0f * s);
+                    ImGui::PushFont(fonts.body);
+                    ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Recommended mods (Compatibility mode)"));
+                    ImGui::PopFont();
+                    ImGui::SameLine(0.0f, 12.0f * s);
+                    if (ImGui::SmallButton(Tr("Check updates"))) market_check_updates(false);
+                    ImGui::SameLine(0.0f, 10.0f * s);
+                    {
+                        bool startup = cfg.mod_update_check_startup;
+                        if (DrawCapsuleToggle("mk_startup_chk", &startup, s)) {
+                            lilith::LauncherConfig cand = cfg;
+                            cand.mod_update_check_startup = startup;
+                            save_candidate(std::move(cand), startup ? "Mod update check at startup on" : "Mod update check at startup off");
+                        }
+                        ImGui::SameLine(0.0f, 6.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Check at startup"));
+                        ImGui::PopFont();
+                    }
+                    if (!m_outdated.empty()) {
+                        ImGui::SameLine(0.0f, 10.0f * s);
+                        if (ImGui::SmallButton(Tr("Update all"))) market_update_all();
+                        ImGui::SameLine(0.0f, 6.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(kColWarn), "%d %s", static_cast<int>(m_outdated.size()), Tr("update(s) available"));
+                        ImGui::PopFont();
+                    }
+                    if (m_busy) {
+                        ImGui::SameLine(0.0f, 10.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(kColWarn), "%s", Tr("Working..."));
+                        ImGui::PopFont();
+                    }
+                    if (!m_status.empty()) {
+                        ImGui::SetCursorPosX(18.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(m_status_col), "%s", m_status.c_str());
+                        ImGui::PopFont();
+                    }
+                    ImGui::SetCursorPosX(18.0f * s);
+                    ImGui::PushFont(fonts.small);
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Use only one control mod at a time: enabling one disables the other."));
+                    ImGui::PopFont();
+                    for (const auto& rec : lilith::RecommendedCompatibilityMods()) {
+                        ImGui::PushID(("rec_" + rec.id).c_str());
+                        const std::string key = "rec:" + rec.id;
+                        const auto rec_it = market_state_cache.find(key);
+                        bool enabled = false;
+                        const bool installed = rec_it != market_state_cache.end() &&
+                                               lilith::IsMarketRecordInstalled(active_mods_dir, rec_it->second, &enabled);
+                        const auto lat_it = m_latest.find(rec.id);
+                        const lilith::RecommendedLatest* latest = lat_it != m_latest.end() ? &lat_it->second : nullptr;
+                        const bool has_update = m_outdated.find(key) != m_outdated.end();
+                        ImGui::SetCursorPosX(24.0f * s);
+                        ImGui::PushFont(fonts.body);
+                        ImGui::TextColored(Rgba(kColWhite), "%s", rec.name.c_str());
+                        ImGui::PopFont();
+                        ImGui::SameLine(0.0f, 8.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        std::string rmeta = rec.source_label;
+                        if (installed) rmeta += "  " + std::string(Tr("installed")) + " v" + rec_it->second.version;
+                        else rmeta += "  " + std::string(Tr("not installed"));
+                        if (latest != nullptr && !latest->version.empty()) rmeta += "  " + std::string(Tr("latest")) + " v" + latest->version;
+                        ImGui::TextColored(Rgba(installed ? kColOk : kColTextMuted), "%s", rmeta.c_str());
+                        ImGui::PopFont();
+                        ImGui::SetCursorPosX(24.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        ImGui::PushTextWrapPos(cw - 40.0f * s);
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s", rec.description.c_str());
+                        ImGui::PopTextWrapPos();
+                        ImGui::PopFont();
+                        ImGui::SetCursorPosX(24.0f * s);
+                        if (has_update || !installed) {
+                            if (ImGui::SmallButton(has_update ? Tr("Update") : Tr("Install"))) market_install_recommended(rec);
+                            ImGui::SameLine(0.0f, 8.0f * s);
+                        }
+                        if (installed) {
+                            bool want = enabled;
+                            if (DrawCapsuleToggle("rec_en", &want, s)) {
+                                std::vector<std::string> changed;
+                                std::string rerr;
+                                if (lilith::EnableRecommendedMod(active_mods_dir, rec.id, want, changed, rerr)) {
+                                    mods_status_text = rec.name + (want ? " enabled" : " disabled");
+                                    mods_status_col = kColOk;
+                                    market_state_read_ms = 0;
+                                } else {
+                                    mods_status_text = rerr;
+                                    mods_status_col = kColFail;
+                                }
+                            }
+                            ImGui::SameLine(0.0f, 8.0f * s);
+                            ImGui::PushFont(fonts.small);
+                            ImGui::TextColored(Rgba(want ? kColOk : kColTextMuted), "%s", Tr("Enabled"));
+                            ImGui::PopFont();
+                            ImGui::SameLine(0.0f, 8.0f * s);
+                        }
+                        if (ImGui::SmallButton(Tr("Open page"))) SDL_OpenURL(rec.page_url.c_str());
+                        if (has_update) {
+                            ImGui::SameLine(0.0f, 8.0f * s);
+                            ImGui::PushFont(fonts.small);
+                            ImGui::TextColored(Rgba(kColWarn), "%s %s", Tr("Update available:"), m_outdated.find(key)->second.c_str());
+                            ImGui::PopFont();
+                        }
+                        if (!installed && latest != nullptr && latest->needs_browser && !rec.manual_note.empty()) {
+                            ImGui::SetCursorPosX(24.0f * s);
+                            ImGui::PushFont(fonts.small);
+                            ImGui::PushTextWrapPos(cw - 40.0f * s);
+                            ImGui::TextColored(Rgba(kColWarn), "%s", rec.manual_note.c_str());
+                            ImGui::PopTextWrapPos();
+                            ImGui::PopFont();
+                        }
+                        ImGui::PopID();
+                        ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
+                    }
+
+                    // --- Mod marketplace ---
+                    ImGui::Dummy(ImVec2(0.0f, 6.0f * s));
+                    ImGui::SetCursorPosX(18.0f * s);
+                    ImGui::PushFont(fonts.body);
+                    ImGui::TextColored(Rgba(kColWhite), "%s", Tr("Mod marketplace"));
+                    ImGui::PopFont();
+                    if (cfg.offline_mode) {
+                        ImGui::SameLine(0.0f, 10.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(kColWarn), "%s", Tr("Offline mode is on: the marketplace is not fetched."));
+                        ImGui::PopFont();
+                    }
+                    std::vector<lilith::MarketSource> all_sources = market_all_sources();
+                    if (market_source_sel < 0 || market_source_sel >= static_cast<int>(all_sources.size())) market_source_sel = 0;
+                    const lilith::MarketSource cur_src = all_sources[static_cast<std::size_t>(market_source_sel)];
+                    ImGui::SetCursorPosX(18.0f * s);
+                    ImGui::SetNextItemWidth(240.0f * s);
+                    if (ImGui::BeginCombo("##market_src", cur_src.name.c_str())) {
+                        for (int i = 0; i < static_cast<int>(all_sources.size()); ++i) {
+                            const bool sel = (i == market_source_sel);
+                            if (ImGui::Selectable(all_sources[static_cast<std::size_t>(i)].name.c_str(), sel) && !sel) {
+                                market_source_sel = i;
+                                market_list_loaded_once = true;
+                                market_fetch_listing(all_sources[static_cast<std::size_t>(i)], 1);
+                            }
+                            if (sel) ImGui::SetItemDefaultFocus();
+                        }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::SameLine(0.0f, 8.0f * s);
+                    if (ImGui::SmallButton(Tr("Refresh"))) {
+                        market_list_loaded_once = true;
+                        market_fetch_listing(cur_src, 1);
+                    }
+                    ImGui::SameLine(0.0f, 6.0f * s);
+                    if (ImGui::SmallButton(Tr("Prev")) && m_list_page > 1) market_fetch_listing(cur_src, m_list_page - 1);
+                    ImGui::SameLine(0.0f, 6.0f * s);
+                    ImGui::PushFont(fonts.small);
+                    ImGui::TextColored(Rgba(kColTextMuted), "%s %d", Tr("Page"), m_list_page);
+                    ImGui::PopFont();
+                    ImGui::SameLine(0.0f, 6.0f * s);
+                    if (ImGui::SmallButton(Tr("Next"))) market_fetch_listing(cur_src, m_list_page + 1);
+                    // Initial fetch when the Mods tab lists this source for the first time.
+                    if (!market_list_loaded_once && !market_busy.load() && !cfg.offline_mode) {
+                        market_list_loaded_once = true;
+                        market_fetch_listing(cur_src, 1);
+                    }
+                    // User-added sources.
+                    ImGui::SetCursorPosX(18.0f * s);
+                    ImGui::SetNextItemWidth(360.0f * s);
+                    ImGui::InputTextWithHint("##market_src_add", Tr("https://example.com/mods/index.json"), market_source_input,
+                                             sizeof(market_source_input));
+                    ImGui::SameLine(0.0f, 8.0f * s);
+                    if (ImGui::SmallButton(Tr("Add source"))) {
+                        std::string aerr;
+                        const std::string combined = cfg.mod_sources + "\n" + market_source_input;
+                        const auto added = lilith::ParseUserSources(combined, aerr);
+                        if (market_source_input[0] == '\0' || added.empty()) {
+                            mods_status_text = aerr.empty() ? "Enter an https:// source URL." : aerr;
+                            mods_status_col = kColFail;
+                        } else {
+                            lilith::LauncherConfig cand = cfg;
+                            cand.mod_sources = lilith::JoinUserSources(added);
+                            if (save_candidate(std::move(cand), "Mod source added")) {
+                                market_source_input[0] = '\0';
+                                market_list_loaded_once = false;
+                                market_state_read_ms = 0;
+                            }
+                        }
+                    }
+                    for (std::size_t i = 0; i < all_sources.size(); ++i) {
+                        const auto& src = all_sources[i];
+                        if (src.builtin) continue;
+                        ImGui::SetCursorPosX(26.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s", src.url.c_str());
+                        ImGui::PopFont();
+                        ImGui::SameLine(0.0f, 8.0f * s);
+                        ImGui::PushID(("rm_" + src.id).c_str());
+                        if (ImGui::SmallButton(Tr("Remove"))) {
+                            std::vector<lilith::MarketSource> remain;
+                            for (const auto& o : all_sources) {
+                                if (!o.builtin && o.id != src.id) remain.push_back(o);
+                            }
+                            lilith::LauncherConfig cand = cfg;
+                            cand.mod_sources = lilith::JoinUserSources(remain);
+                            if (save_candidate(std::move(cand), "Mod source removed")) {
+                                if (market_source_sel >= static_cast<int>(i)) market_source_sel = 0;
+                                market_list_loaded_once = false;
+                                market_state_read_ms = 0;
+                            }
+                        }
+                        ImGui::PopID();
+                    }
+                    if (!m_list_msg.empty()) {
+                        ImGui::SetCursorPosX(18.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        ImGui::TextColored(Rgba(m_list_col), "%s", m_list_msg.c_str());
+                        ImGui::PopFont();
+                    }
+                    for (const auto& mod : m_list) {
+                        const std::string key = mod.source_id + ":" + mod.id;
+                        ImGui::PushID(key.c_str());
+                        const auto st_it = market_state_cache.find(key);
+                        bool installed = false;
+                        if (st_it != market_state_cache.end()) {
+                            installed = lilith::IsMarketRecordInstalled(active_mods_dir, st_it->second, nullptr);
+                        }
+                        bool update_avail = false;
+                        if (installed && !mod.version.empty() && !st_it->second.version.empty() &&
+                            lilith::CompareModVersions(st_it->second.version, mod.version) < 0) {
+                            update_avail = true;
+                        }
+                        if (m_outdated.find(key) != m_outdated.end()) update_avail = true;
+                        ImGui::SetCursorPosX(24.0f * s);
+                        ImGui::PushFont(fonts.body);
+                        ImGui::TextColored(Rgba(kColWhite), "%s", mod.name.c_str());
+                        ImGui::PopFont();
+                        ImGui::SameLine(0.0f, 8.0f * s);
+                        ImGui::PushFont(fonts.small);
+                        std::string meta;
+                        if (!mod.version.empty()) meta += "v" + mod.version;
+                        if (!mod.author.empty()) meta += (meta.empty() ? "" : "  ") + mod.author;
+                        if (installed) meta += (meta.empty() ? "" : "  ") + std::string(Tr("installed"));
+                        ImGui::TextColored(Rgba(kColTextMuted), "%s", meta.c_str());
+                        ImGui::PopFont();
+                        if (!mod.summary.empty()) {
+                            ImGui::SetCursorPosX(24.0f * s);
+                            ImGui::PushFont(fonts.small);
+                            ImGui::PushTextWrapPos(cw - 40.0f * s);
+                            ImGui::TextColored(Rgba(kColTextMuted), "%s", mod.summary.c_str());
+                            ImGui::PopTextWrapPos();
+                            ImGui::PopFont();
+                        }
+                        ImGui::SetCursorPosX(24.0f * s);
+                        const char* action_label = update_avail ? Tr("Update")
+                            : (installed ? Tr("Reinstall") : (mod.needs_browser ? Tr("Get") : Tr("Install")));
+                        if (ImGui::SmallButton(action_label)) market_install_market_mod(mod);
+                        if (mod.needs_browser) {
+                            ImGui::SameLine(0.0f, 8.0f * s);
+                            ImGui::PushFont(fonts.small);
+                            ImGui::TextColored(Rgba(kColTextMuted), "%s", Tr("Download needs a browser login"));
+                            ImGui::PopFont();
+                        }
+                        if (!mod.page_url.empty()) {
+                            ImGui::SameLine(0.0f, 8.0f * s);
+                            if (ImGui::SmallButton(Tr("Open page"))) SDL_OpenURL(mod.page_url.c_str());
+                        }
+                        if (update_avail) {
+                            ImGui::SameLine(0.0f, 8.0f * s);
+                            ImGui::PushFont(fonts.small);
+                            ImGui::TextColored(Rgba(kColWarn), "%s", Tr("Update available"));
+                            ImGui::PopFont();
+                        }
+                        ImGui::PopID();
+                        ImGui::Dummy(ImVec2(0.0f, 2.0f * s));
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 8.0f * s));
+                }
                 {
                     const std::filesystem::path tmanifest = active_mods_dir / "tools.json";
                     std::error_code tmec;
@@ -5156,9 +5841,20 @@ int main(int argc, char** argv) {
                         bool en = m.enabled;
                         if (DrawCapsuleToggle("m_en", &en, s)) {
                             std::string merr;
-                            if (lilith::ToggleCompatMod(m, en, merr)) {
-                                std::string syerr;
-                                lilith::SyncLoadOrderWithMods(active_mods_dir, syerr);
+                            bool toggle_ok = false;
+                            const std::string rec_id = is_compat ? lilith::RecommendedIdForModName(m.name) : std::string();
+                            if (!rec_id.empty()) {
+                                // Recommended control mods: enabling one disables the other.
+                                std::vector<std::string> rchanged;
+                                toggle_ok = lilith::EnableRecommendedMod(active_mods_dir, rec_id, en, rchanged, merr);
+                            } else {
+                                toggle_ok = lilith::ToggleCompatMod(m, en, merr);
+                                if (toggle_ok) {
+                                    std::string syerr;
+                                    lilith::SyncLoadOrderWithMods(active_mods_dir, syerr);
+                                }
+                            }
+                            if (toggle_ok) {
                                 mods_status_text = (manifest.has_manifest ? manifest.name : m.name) + (en ? " enabled" : " disabled");
                                 mods_status_col = kColOk;
                             } else {
@@ -7289,6 +7985,7 @@ int main(int argc, char** argv) {
     if (update_thread.joinable()) update_thread.join();
     if (mp_servers_thread.joinable()) mp_servers_thread.join();
     if (mp_install_thread.joinable()) mp_install_thread.join();
+    if (market_thread.joinable()) market_thread.join();
 
     if (logo_tex != nullptr) SDL_DestroyTexture(logo_tex);
     if (icon_tex != nullptr) SDL_DestroyTexture(icon_tex);

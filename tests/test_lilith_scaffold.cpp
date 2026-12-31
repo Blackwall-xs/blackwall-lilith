@@ -30,6 +30,7 @@
 #include "lilith_multiplayer.hpp"
 #include "lilith_preflight.hpp"
 #include "lilith_mods.hpp"
+#include "lilith_market.hpp"
 #include "lilith_shaders.hpp"
 #include "lilith_benchmark.hpp"
 #include "lilith_selftest.hpp"
@@ -2610,6 +2611,273 @@ int main() {
         // An explicit path still wins over discovery.
         fcfg.compat_fsr_path = "C:\\Custom\\fsr";
         SX_REQUIRE(env_for_cfg(fcfg) == "C:\\Custom\\fsr");
+    }
+
+    // Market sources: user URLs are https-only, split on lines/spaces and de-duplicated.
+    {
+        std::string err;
+        const std::string text =
+            "https://example.com/mods/index.json\n"
+            "http://insecure.example.com/index.json\n"
+            "https://example.com/mods/index.json\n"
+            "not a url\n"
+            "https://github.com/someone/some-mod\n";
+        const auto srcs = lilith::ParseUserSources(text, err);
+        SX_REQUIRE(srcs.size() == 2);
+        SX_REQUIRE(srcs[0].url == "https://example.com/mods/index.json");
+        SX_REQUIRE(srcs[1].url == "https://github.com/someone/some-mod");
+        SX_REQUIRE(!srcs[0].id.empty());
+        SX_REQUIRE(!srcs[0].builtin);
+        SX_REQUIRE(!err.empty());
+        SX_REQUIRE(lilith::JoinUserSources(srcs).find("https://example.com/mods/index.json") != std::string::npos);
+        const auto builtins = lilith::BuiltinMarketSources();
+        SX_REQUIRE(builtins.size() == 2);
+        SX_REQUIRE(builtins[0].builtin && builtins[1].builtin);
+        SX_REQUIRE(lilith::JoinUserSources(builtins).empty());
+
+        std::string no_err;
+        SX_REQUIRE(lilith::ParseUserSources("", no_err).empty());
+        SX_REQUIRE(lilith::ParseUserSources("https://example.com/ok", no_err).size() == 1);
+        SX_REQUIRE(no_err.empty());
+    }
+
+    // Custom JSON mod index parser: schema check, https-only entries and sha256 rule.
+    {
+        const std::string sha(64, 'a');
+        const std::string json =
+            "{\"schema\":\"lilith.mod-index/1\",\"name\":\"My Index\",\"mods\":["
+            "{\"id\":\"good-mod\",\"name\":\"Good Mod\",\"version\":\"v1.2.0\",\"author\":\"me\","
+            "\"summary\":\"does things\",\"page_url\":\"https://example.com/good\","
+            "\"download_url\":\"https://example.com/good.zip\",\"sha256\":\"" + sha + "\",\"file_name\":\"good.zip\"},"
+            "{\"id\":\"manual-mod\",\"name\":\"Manual Mod\",\"version\":\"2.0\",\"page_url\":\"https://example.com/manual\"},"
+            "{\"id\":\"bad-dl\",\"name\":\"Bad Download\",\"download_url\":\"http://example.com/bad.zip\",\"sha256\":\"" + sha + "\"},"
+            "{\"id\":\"no-sha\",\"name\":\"No Sha\",\"download_url\":\"https://example.com/n.zip\"}"
+            "]}";
+        lilith::MarketSource src;
+        src.id = "custom";
+        src.name = "example.com";
+        src.url = "https://example.com/mods/index.json";
+        std::vector<lilith::MarketMod> mods;
+        std::string err;
+        SX_REQUIRE(lilith::ParseMarketIndex(json, src, mods, err));
+        SX_REQUIRE(mods.size() == 2);
+        SX_REQUIRE(mods[0].id == "good-mod");
+        SX_REQUIRE(mods[0].name == "Good Mod");
+        SX_REQUIRE(mods[0].version == "1.2.0");
+        SX_REQUIRE(mods[0].sha256 == sha);
+        SX_REQUIRE(mods[0].source_name == "My Index");
+        SX_REQUIRE(mods[0].source_id == "custom");
+        SX_REQUIRE(!mods[0].needs_browser);
+        SX_REQUIRE(mods[1].id == "manual-mod");
+        SX_REQUIRE(mods[1].needs_browser);
+        SX_REQUIRE(!lilith::ParseMarketIndex("{\"schema\":\"other/9\",\"mods\":[]}", src, mods, err));
+        SX_REQUIRE(!lilith::ParseMarketIndex("not json", src, mods, err));
+    }
+
+    // gta6-mods.fr listing card parser.
+    {
+        const char* html = R"HTML(
+<a href="https://gta6-mods.fr/en/glasses-mode-switch/"><div class="elementor-element mod-title elementor-widget"><h3 class="elementor-heading-title">Glasses Mode Switch</h3></div><div class="elementor-element mod-version elementor-widget"><div class="elementor-heading-title elementor-size-default">1.0</div></div></a><span class="user-profile-link"><a class="user-profile-link" href="https://gta6-mods.fr/en/profile/discoink/">discoink</a></span>
+<div class="jet-listing-grid__item jet-listing-dynamic-post-21140"><a href="https://gta6-mods.fr/en/profile/someone/">someone</a><a href="https://gta6-mods.fr/en/another-mod/"><div class="mod-title"><h3>Another &amp; Mod</h3></div><div class="mod-version"><div class="elementor-heading-title">v2.5</div></div></a></div>
+)HTML";
+        lilith::MarketSource src;
+        src.id = "gta6-mods-fr";
+        src.name = "gta6-mods.fr";
+        const auto mods = lilith::ParseGta6ModsFrListing(html, src, 1);
+        // The first card has no jet-listing-grid__item id, so only the second card parses.
+        SX_REQUIRE(mods.size() == 1);
+        SX_REQUIRE(mods[0].id == "21140");
+        SX_REQUIRE(mods[0].name == "Another & Mod");
+        SX_REQUIRE(mods[0].version == "2.5");
+        SX_REQUIRE(mods[0].page_url == "https://gta6-mods.fr/en/another-mod/");
+        SX_REQUIRE(mods[0].source_id == "gta6-mods-fr");
+        SX_REQUIRE(mods[0].needs_browser);
+
+        const char* card = R"HTML(<div class="jet-listing-grid__item jet-listing-dynamic-post-21139"><a href="https://gta6-mods.fr/en/glasses-mode-switch/"><div class="mod-title elementor-widget"><h3 class="elementor-heading-title">Glasses Mode Switch</h3></div><div class="mod-version elementor-widget"><div class="elementor-heading-title elementor-size-default">1.0</div></div></a><span class="user-profile-link"><a class="user-profile-link" href="https://gta6-mods.fr/en/profile/discoink/">discoink</a></span></div>)HTML";
+        const auto mods2 = lilith::ParseGta6ModsFrListing(card, src, 1);
+        SX_REQUIRE(mods2.size() == 1);
+        SX_REQUIRE(mods2[0].id == "21139");
+        SX_REQUIRE(mods2[0].name == "Glasses Mode Switch");
+        SX_REQUIRE(mods2[0].version == "1.0");
+        SX_REQUIRE(mods2[0].author == "discoink");
+    }
+
+    // gta6-mods.fr mod metadata JSON.
+    {
+        const std::string json =
+            "{\"id\":21139,\"title\":\"Glasses Mode Switch\",\"version\":\"1.0\",\"author\":\"discoink\","
+            "\"url\":\"https://gta6-mods.fr/en/glasses-mode-switch/\",\"file_name\":\"glasses-mode-switch.zip\",\"file_size\":1234}";
+        lilith::MarketMod m;
+        m.id = "21139";
+        std::string err;
+        SX_REQUIRE(lilith::ParseGta6ModsFrModJson(json, m, err));
+        SX_REQUIRE(m.name == "Glasses Mode Switch");
+        SX_REQUIRE(m.version == "1.0");
+        SX_REQUIRE(m.author == "discoink");
+        SX_REQUIRE(m.file_name == "glasses-mode-switch.zip");
+        SX_REQUIRE(m.size_bytes == 1234);
+        SX_REQUIRE(m.needs_browser);
+        SX_REQUIRE(!lilith::ParseGta6ModsFrModJson("oops", m, err));
+    }
+
+    // gta6modding.net listing card parser.
+    {
+        const char* html = R"HTML(
+<h3 class="g6m-mods-carte__titre"><a href="/en/mods/tuning-force-apresentacao" class="g6m-mods-carte__lien">Tuning Force</a></h3>
+<p class="g6m-mods-carte__auteur"> by <strong><span class="g6m-role-username username--style10">GusM</span></strong></p>
+<p class="g6m-mods-carte__resume">Tuning mod for car lovers</p>
+<ul class="g6m-mods-carte__pied"><li class="g6m-mods-carte__version">v0.6 -Beta</li></ul>
+<button type="button" data-g6m-agir="like" data-g6m-mod="2297" data-g6m-slug="tuning-force-apresentacao">Like</button>
+)HTML";
+        lilith::MarketSource src;
+        src.id = "gta6modding";
+        src.name = "gta6modding.net";
+        const auto mods = lilith::ParseGta6ModdingListing(html, src, 1);
+        SX_REQUIRE(mods.size() == 1);
+        SX_REQUIRE(mods[0].id == "2297");
+        SX_REQUIRE(mods[0].name == "Tuning Force");
+        SX_REQUIRE(mods[0].author == "GusM");
+        SX_REQUIRE(mods[0].summary == "Tuning mod for car lovers");
+        SX_REQUIRE(mods[0].version == "0.6 -Beta");
+        SX_REQUIRE(mods[0].page_url == "https://gta6modding.net/en/mods/tuning-force-apresentacao");
+        SX_REQUIRE(mods[0].needs_browser);
+    }
+
+    // gta6modding.net mod page: version, SHA-256 checksum, file name and login wall.
+    {
+        const std::string sha(64, 'b');
+        const std::string html =
+            "<ul><li><p>Version 0.8.0.</p></li><li><p>SHA-256 checksum: " + sha + "</p></li></ul>"
+            "<p class=\"font-semibold truncate\">native-controls-0.8.0.zip</p>"
+            "<a href=\"/forum/login?redirect=/en/mods/x/download\">Log in to download</a>";
+        lilith::MarketMod m;
+        m.page_url = lilith::kNativeControlsPage;
+        std::string err;
+        SX_REQUIRE(lilith::ParseGta6ModdingModPage(html, m, err));
+        SX_REQUIRE(m.version == "0.8.0");
+        SX_REQUIRE(m.sha256 == sha);
+        SX_REQUIRE(m.file_name == "native-controls-0.8.0.zip");
+        SX_REQUIRE(m.needs_browser);
+        lilith::MarketMod empty;
+        SX_REQUIRE(!lilith::ParseGta6ModdingModPage("<p>nothing here</p>", empty, err));
+    }
+
+    // GitHub latest release parser + Windows zip asset pick + repo URL parsing.
+    {
+        const std::string sha(64, 'c');
+        const std::string json =
+            "{\"tag_name\":\"v0.6.3\",\"assets\":["
+            "{\"name\":\"truekeys-0.6.3-linux.tar.gz\",\"browser_download_url\":\"https://example.com/a.tar.gz\",\"size\":10},"
+            "{\"name\":\"truekeys-0.6.3-windows.zip\",\"browser_download_url\":\"https://example.com/truekeys-0.6.3-windows.zip\",\"size\":99,\"digest\":\"sha256:" + sha + "\"}"
+            "]}";
+        lilith::GitHubRelease rel;
+        std::string err;
+        SX_REQUIRE(lilith::ParseGitHubLatestRelease(json, rel, err));
+        SX_REQUIRE(rel.version == "0.6.3");
+        SX_REQUIRE(rel.assets.size() == 2);
+        const lilith::GitHubAsset* a = lilith::PickWindowsZipAsset(rel);
+        SX_REQUIRE(a != nullptr);
+        SX_REQUIRE(a->name == "truekeys-0.6.3-windows.zip");
+        SX_REQUIRE(a->sha256 == sha);
+        SX_REQUIRE(a->size == 99);
+        SX_REQUIRE(lilith::ParseGitHubRepoFromUrl("https://github.com/FiveNine/truekeys") == "FiveNine/truekeys");
+        SX_REQUIRE(lilith::ParseGitHubRepoFromUrl("https://github.com/FiveNine/truekeys/releases") == "FiveNine/truekeys");
+        SX_REQUIRE(lilith::ParseGitHubRepoFromUrl("https://github.com/FiveNine/truekeys.git") == "FiveNine/truekeys");
+        SX_REQUIRE(lilith::ParseGitHubRepoFromUrl("https://example.com/x").empty());
+    }
+
+    // Recommended compatibility mods and name mapping.
+    {
+        const auto recs = lilith::RecommendedCompatibilityMods();
+        SX_REQUIRE(recs.size() == 2);
+        SX_REQUIRE(recs[0].id == "truekeys");
+        SX_REQUIRE(recs[1].id == "native-controls");
+        const lilith::RecommendedMod* tk = lilith::FindRecommendedMod("TrueKeys");
+        SX_REQUIRE(tk != nullptr && tk->name == "TrueKeys");
+        SX_REQUIRE(lilith::FindRecommendedMod("native-controls") != nullptr);
+        SX_REQUIRE(lilith::FindRecommendedMod("nope") == nullptr);
+        SX_REQUIRE(lilith::RecommendedIdForModName("truekeys.dll") == "truekeys");
+        SX_REQUIRE(lilith::RecommendedIdForModName("truekeys-0.6.3-windows.zip") == "truekeys");
+        SX_REQUIRE(lilith::RecommendedIdForModName("NativeControls.dll") == "native-controls");
+        SX_REQUIRE(lilith::RecommendedIdForModName("native-controls-0.8.0.zip") == "native-controls");
+        SX_REQUIRE(lilith::RecommendedIdForModName("other-mod.dll").empty());
+    }
+
+    // Market state round-trip, installed detection and the one-at-a-time rule.
+    {
+        TempDirGuard mg("market");
+        const std::filesystem::path mods_dir = mg.path / "mods";
+        std::filesystem::create_directories(mods_dir);
+        SX_REQUIRE(lilith::LoadMarketState(mods_dir).empty());
+
+        lilith::MarketState state;
+        lilith::MarketInstalledRecord rec;
+        rec.version = "0.6.3";
+        rec.sha256 = std::string(64, 'd');
+        rec.name = "TrueKeys";
+        rec.source = "GitHub releases";
+        rec.page_url = "https://github.com/FiveNine/truekeys";
+        rec.files = {"truekeys.dll"};
+        state["rec:truekeys"] = rec;
+        std::string err;
+        SX_REQUIRE(lilith::SaveMarketState(mods_dir, state, err));
+        const auto loaded = lilith::LoadMarketState(mods_dir);
+        SX_REQUIRE(loaded.size() == 1);
+        SX_REQUIRE(loaded.count("rec:truekeys") == 1);
+        SX_REQUIRE(loaded.at("rec:truekeys").version == "0.6.3");
+        SX_REQUIRE(loaded.at("rec:truekeys").files.size() == 1);
+        SX_REQUIRE(loaded.at("rec:truekeys").files[0] == "truekeys.dll");
+
+        bool enabled = false;
+        SX_REQUIRE(!lilith::IsMarketRecordInstalled(mods_dir, rec, &enabled));
+        SX_REQUIRE(!enabled);
+        WriteTextFile(mods_dir / "truekeys.dll", "x");
+        SX_REQUIRE(lilith::IsMarketRecordInstalled(mods_dir, rec, &enabled));
+        SX_REQUIRE(enabled);
+        std::filesystem::remove(mods_dir / "truekeys.dll");
+        WriteTextFile(mods_dir / "truekeys.dll.disabled", "x");
+        SX_REQUIRE(lilith::IsMarketRecordInstalled(mods_dir, rec, &enabled));
+        SX_REQUIRE(!enabled);
+
+        // One-at-a-time: enabling one recommended mod disables the other.
+        WriteTextFile(mods_dir / "truekeys.dll", "x");
+        WriteTextFile(mods_dir / "NativeControls.dll", "x");
+        std::vector<std::string> changed;
+        SX_REQUIRE(lilith::EnableRecommendedMod(mods_dir, "truekeys", true, changed, err));
+        SX_REQUIRE(std::filesystem::exists(mods_dir / "truekeys.dll"));
+        SX_REQUIRE(std::filesystem::exists(mods_dir / "NativeControls.dll.disabled"));
+        SX_REQUIRE(!std::filesystem::exists(mods_dir / "NativeControls.dll"));
+        SX_REQUIRE(changed.size() == 1);
+        SX_REQUIRE(changed[0] == "NativeControls.dll");
+
+        SX_REQUIRE(lilith::EnableRecommendedMod(mods_dir, "native-controls", true, changed, err));
+        SX_REQUIRE(std::filesystem::exists(mods_dir / "NativeControls.dll"));
+        SX_REQUIRE(std::filesystem::exists(mods_dir / "truekeys.dll.disabled"));
+        SX_REQUIRE(changed.size() == 2);
+
+        SX_REQUIRE(lilith::EnableRecommendedMod(mods_dir, "native-controls", false, changed, err));
+        SX_REQUIRE(std::filesystem::exists(mods_dir / "NativeControls.dll.disabled"));
+
+        // Unknown recommended id fails with a clear error.
+        TempDirGuard mg2("market2");
+        std::filesystem::create_directories(mg2.path / "mods");
+        WriteTextFile(mg2.path / "mods" / "truekeys.dll", "x");
+        SX_REQUIRE(!lilith::EnableRecommendedMod(mg2.path / "mods", "native-controls", true, changed, err));
+        SX_REQUIRE(err.find("Not installed") != std::string::npos);
+    }
+
+    // Downloads folder lookup matches the exact file name or a similar prefix.
+    {
+        TempDirGuard dl("downloads");
+        const auto dirs = std::vector<std::filesystem::path>{dl.path};
+        SX_REQUIRE(lilith::FindDownloadedModFile("native-controls-0.8.0.zip", dirs).empty());
+        WriteTextFile(dl.path / "native-controls-0.7.0.zip", "old");
+        WriteTextFile(dl.path / "unrelated.txt", "x");
+        const auto loose = lilith::FindDownloadedModFile("native-controls-0.8.0.zip", dirs);
+        SX_REQUIRE(loose.filename() == "native-controls-0.7.0.zip");
+        WriteTextFile(dl.path / "native-controls-0.8.0.zip", "new");
+        const auto exact = lilith::FindDownloadedModFile("native-controls-0.8.0.zip", dirs);
+        SX_REQUIRE(exact.filename() == "native-controls-0.8.0.zip");
     }
 
     return 0;

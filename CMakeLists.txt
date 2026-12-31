@@ -41,6 +41,7 @@ add_library(lilith_core STATIC
     src/lilith_multiplayer.cpp
     src/lilith_preflight.cpp
     src/lilith_mods.cpp
+    src/lilith_market.cpp
     src/lilith_shaders.cpp
     src/lilith_benchmark.cpp
     src/lilith_selftest.cpp
